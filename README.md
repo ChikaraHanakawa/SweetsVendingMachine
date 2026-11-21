@@ -22,13 +22,13 @@ C++ と Python を pybind11 で連携し，NFC カード読み取りは Python�
 本リポジトリは開発途中であり，現時点では以下の範囲が実装されています．
 
 - 実装済み: 学生証の読み取り（`nfc_reader.py` + pybind11 ブリッジ），読み取った学籍番号に
-  応じた音声フィードバック（登録／未登録／エラー），現在時刻の取得（`leaving_time`）
+  応じた音声フィードバック（登録／未登録／エラー），CSV によるメンバー照合（`read_csv`），
+  21:30 の退室チャイム（`leaving_time`）
 - 未実装（実装予定）: Notion API 連携によるメンバー照合，当日利用の制限と利用記録，
-  GUI（Avalonia）でのレーン選択，Arduino によるモータ制御・払い出し，21:30 チャイムの発火，
-  払い出し時の効果音
+  GUI（Avalonia）でのレーン選択，Arduino によるモータ制御・払い出し，払い出し時の効果音
 
-> **注意:** 利用者情報を管理していた `database/db.h` は Notion 管理へ移行するため削除済みです．
-> Notion 連携が未実装のため，現状では認証・照合は動作しません（後述「メンバー登録」を参照）．
+> **注意:** Notion 連携が実装されるまでの間，メンバー照合は `database/member.csv` で行います
+> （後述「メンバー登録」を参照）．
 
 ## 筐体（ハードウェア）
 
@@ -103,7 +103,7 @@ cmake -DPython_EXECUTABLE=../.venv/bin/python ..   # CMake 設定
 make                                               # ビルド
 ```
 
-ビルドに成功すると `build/entry_system` が生成されます．
+ビルドに成功すると `build/VendingMachine` が生成されます．
 
 ## 実行
 
@@ -111,13 +111,13 @@ wav ファイルのパスが相対パスのため，**プロジェクトルー�
 
 ```bash
 # プロジェクトルートから実行（推奨）
-./build/entry_system
+./build/VendingMachine
 ```
 
 ```bash
 # build ディレクトリから実行する場合
 cd build
-./entry_system
+./VendingMachine
 ```
 
 カードをかざすと学籍番号が読み取られ，登録／未登録に応じた音声が再生されます
@@ -135,8 +135,12 @@ alsamixer -c 1
 メンバーの追加・削除は Notion 上のデータベースを編集するだけで済み，ソースコードの変更は不要です．
 
 > **注意:** Notion API 連携は現在未実装です（実装予定）．
-> 以前はメンバー定義を `database/db.h` に直接記述していましたが，Notion 管理へ移行するため
-> 同ファイルは削除しました．連携が実装されるまでの間，認証・照合は動作しません．
+> 連携が実装されるまでの間は，`database/member.csv`（Git 管理外）からメンバーを読み込みます．
+> 1 行に `学籍番号,氏名` の形式で記述してください（ヘッダ行は不要）．
+>
+> ```
+> 1234567,山田太郎
+> ```
 
 連携実装後は，本セクションに Notion データベースの準備手順（データベースの作成，
 API トークン・データベース ID の設定方法など）を追記します．
@@ -159,14 +163,18 @@ API トークン・データベース ID の設定方法など）を追記しま
 │   ├── common.h          # 共通定義（STL 等）
 │   ├── aplay.h           # 音声再生の宣言
 │   ├── nfc_bridge.h      # Python 呼び出し（pybind11）の宣言
-│   └── leaving_time.h    # 退室促進（時刻取得・21:30判定用）の宣言
+│   ├── leaving_time.h    # 退室促進（時刻取得・21:30判定用）の宣言
+│   └── read_csv.h        # メンバーCSV読み込みの宣言
 ├── src/                  # 実装（C++ / Python）
 │   ├── main.cpp          # エントリポイント
 │   ├── aplay.cpp         # 音声再生（SFML）
 │   ├── nfc_bridge.cpp    # FeliCa 読み取りの C++ 側ブリッジ（pybind11）
 │   ├── nfc_reader.py     # FeliCa 読み取り（Python / nfcpy）
-│   └── leaving_time.cpp  # 退室促進（現在時刻の取得）の実装
-└── database/
+│   ├── leaving_time.cpp  # 退室促進（現在時刻の取得）の実装
+│   └── read_csv.cpp      # メンバーCSV読み込みの実装
+├── qml/                  # GUI 試作（QML / PySide6）
+└── database/             # Git 管理外
+    ├── member.csv        # メンバー一覧（学籍番号,氏名）
     └── wav/              # 音声ファイル（.wav）
         └── good_children.wav
 ```
