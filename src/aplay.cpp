@@ -6,6 +6,7 @@ void zundamon_wav(std::string path){
 
     if (!buffer.loadFromFile(path)){
         std::cerr << "[Error] 音声ファイル読み込みに失敗" << std::endl;
+        return;
     }
 
     sf::Sound sound;
@@ -24,13 +25,14 @@ void chime_wav(){
     std::string path = "database/wav/good_children.wav";
     sf::Music music;
     if (!music.openFromFile(path)){
-        std::cerr << "[Error] 音声ファイル読み込みに失敗" << std::endl;;
+        std::cerr << "[Error] 音声ファイル読み込みに失敗" << std::endl;
+        return;
     }
 
     music.setLoop(false);
     music.play();
 
     while (music.getStatus() == sf::Music::Playing){
-        sf::sleep(sf::seconds(200));
+        sf::sleep(sf::milliseconds(100));
     }
 }
