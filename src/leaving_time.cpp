@@ -23,11 +23,11 @@ void loop_timer(){
             if (!fired){
                 leave_time(t.get_Hour(), t.get_Min());
                 fired = true;
-            } else {
-                fired = false;
             }
-            std::this_thread::sleep_for(std::chrono::seconds(1));
+        } else {
+            fired = false;
         }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
     }
     std::cout << "[Info] 時間計測を停止しました" << std::endl;
 }
