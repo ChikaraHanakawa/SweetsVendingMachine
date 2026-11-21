@@ -3,6 +3,10 @@
 InputCsvObject reading_csv(const std::string& path) {
     InputCsvObject obj;
     std::ifstream ifs(path);
+    if (!ifs) {
+        std::cerr << "[Error] メンバーCSVを開けません: " << path << std::endl;
+        return obj;
+    }
     std::string line;
     while (std::getline(ifs, line)) {
         if (line.empty()) continue;
