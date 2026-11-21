@@ -43,9 +43,9 @@ void nfc_py_read(){
             std::string student_id = nfc_mod.attr("NFCReader")().attr("read_student_id")().cast<std::string>();
 
             if (!running) break;
-            if (student_id.empty() || student_id.rfind("Error", 0) == 0) continue;
+            if (student_id.empty()) continue;
 
-            if (!student_id.empty() && student_id.rfind("Error", 0) != 0){
+            if (student_id.rfind("Error", 0) != 0){
                 std::cout << "[Success] 学籍番号: " << student_id << std::endl;
                 if (table.find(student_id) != table.end()) {
                     std::cout << "[Registered] 登録済みメンバーです" << std::endl;
@@ -64,6 +64,7 @@ void nfc_py_read(){
     catch (pybind11::error_already_set &e){
         if (e.matches(PyExc_KeyboardInterrupt)){
             std::cout << "[Info] KeyboardInterruptを受信しました" << std::endl;
+            running = false;
         } else if (running){
             std::cerr << "[Except] Python側での例外発生:\n" << e.what() << std::endl;
         }
