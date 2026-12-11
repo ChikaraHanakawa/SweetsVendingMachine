@@ -17,6 +17,10 @@ timeout_sec = 10
 time = "21:30"
 weekdays_only = false
 
+[nfc]
+device = "usb"
+debounce_sec = 3.0
+
 [[lanes]]                  # レーン数だけ並べる
 id = 1
 name = "べビスタ"
