@@ -40,3 +40,9 @@ Thumbs.db
 # =====================
 database/member.csv
 database/wav/**
+
+# 実機設定・秘密情報
+config.toml
+.env
+database/*.db
+database/*.log
