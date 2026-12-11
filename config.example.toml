@@ -1,0 +1,38 @@
+[app]
+fullscreen = true
+dev_mode = true            # true: 画面にダミーカード入力欄を出す / モックを使う
+day_boundary_hour = 0
+
+[paths]
+member_csv = "database/member.csv"
+db = "database/vending.db"
+wav_dir = "database/wav"
+
+[serial]
+port = "/dev/ttyACM0"
+baud = 115200
+timeout_sec = 10
+
+[chime]
+time = "21:30"
+weekdays_only = false
+
+[[lanes]]                  # レーン数だけ並べる
+id = 1
+name = "べビスタ"
+capacity = 5
+
+[[lanes]]                  
+id = 2
+name = "たべっこ"
+capacity = 5
+
+[[lanes]]                  
+id = 3
+name = "べビスタ"
+capacity = 5
+
+[[lanes]]                  
+id = 4
+name = "たべっこ"
+capacity = 5
