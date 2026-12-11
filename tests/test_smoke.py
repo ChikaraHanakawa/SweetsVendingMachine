@@ -28,4 +28,4 @@ def test_import(name: str) -> None:
 def test_example_config_loads() -> None:
     config = load_config(PROJECT_ROOT / "config.example.toml")
     assert len(config.lanes) >= 1
-    assert config.paths.db.is_absolute()
+    assert config.paths.usage_csv.is_absolute()
