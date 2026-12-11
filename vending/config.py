@@ -49,6 +49,7 @@ class Config:
     paths: PathsConfig
     serial: SerialConfig
     chime: ChimeConfig
+    nfc: NfcConfig
     lanes: list[LaneConfig]
 
 def _to_abs(p: str) -> Path:
