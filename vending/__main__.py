@@ -4,22 +4,33 @@ from __future__ import annotations
 import logging
 import signal
 import sys
+import threading
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 from vending.config import load_config
+from vending.controller import Controller
+from vending.dispenser import MockDispenser
+from vending.inventory import Inventory
+from vending.members import CsvMemberRepository
+from vending.nfc_reader import NfcWorker
+from vending.sound import Sound
+from vending.usage import UsageStore
 
 logger = logging.getLogger(__name__)
 
 QML_MAIN = Path(__file__).resolve().parent / "qml" / "Main.qml"
+
 
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
+    logging.getLogger("nfc").setLevel(logging.CRITICAL)  # nfcpy 自身のログは抑え，こちらで出す
 
     config = load_config()
     logger.info(
@@ -27,12 +38,19 @@ def main() -> None:
         config.app.fullscreen, config.app.dev_mode, len(config.lanes),
     )
 
-    # Qt のイベントループ中は python のシングルハンドラが動かないため，
-    # Ctrl+C で即終了できるよう OS 既定の動作に戻しておく.
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
-
     app = QGuiApplication(sys.argv)
+
+    controller = Controller(
+        config,
+        members=CsvMemberRepository(config.paths.member_csv),
+        usage=UsageStore(config.paths.db),
+        inventory=Inventory(config.paths.db),
+        dispenser=MockDispenser(),
+        sound=Sound(config.paths.wav_dir),
+    )
+
     engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("controller", controller)
     engine.load(str(QML_MAIN))
 
     roots = engine.rootObjects()
@@ -44,8 +62,33 @@ def main() -> None:
     if config.app.fullscreen:
         window.showFullScreen()
 
-    logger.info("起動しました Ctrl*Cで終了します")
-    sys.exit(app.exec())
+    # ---- NFC 読み取りスレッド ----
+    nfc_worker = NfcWorker(config.nfc)
+    nfc_worker.cardRead.connect(controller.onCardRead)
+    nfc_worker.readError.connect(controller.onReadError)
+    nfc_thread = threading.Thread(target=nfc_worker.run, name="nfc", daemon=True)
+    nfc_thread.start()
+
+    def shutdown() -> None:
+        logger.info("終了処理を行います")
+        nfc_worker.stop()
+        nfc_thread.join(timeout=5)
+
+    app.aboutToQuit.connect(shutdown)
+
+    # ---- Ctrl+C で終了処理を通してから終わる ----
+    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    signal.signal(signal.SIGTERM, lambda *_: app.quit())
+    # Qt のイベントループ中も Python のシグナルハンドラが動くよう，定期的に Python に制御を戻す
+    tick = QTimer()
+    tick.timeout.connect(lambda: None)
+    tick.start(200)
+
+    logger.info("起動しました．Ctrl+C で終了します．")
+    ret = app.exec()
+    del engine  # 画面を先に破棄する（controller が先に消えると QML がエラーを出す）
+    sys.exit(ret)
+
 
 if __name__ == "__main__":
     main()
