@@ -1,0 +1,77 @@
+"""config.toml を読み込み，設定オブジェクト（config）を返す."""
+from __future__ import annotations
+
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+# リポジトリのルート（vending/ の 1つ上）.相対パスはここに基準にする．
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+@dataclass(frozen=True)
+class AppConfig:
+    fullscreen: bool
+    dev_mode: bool
+    day_boundary_hour: int
+
+@dataclass(frozen=True)
+class PathsConfig:
+    member_csv: Path
+    db: Path
+    wav_dir: Path
+
+@dataclass(frozen=True)
+class SerialConfig:
+    port: str
+    baud: int
+    timeout_sec: float
+
+@dataclass(frozen=True)
+class ChimeConfig:
+    time: str # "HH:MM"
+    weekdays_only: bool
+
+@dataclass(frozen=True)
+class LaneConfig:
+    id: int
+    name: str
+    capacity: int
+
+@dataclass(frozen=True)
+class Config:
+    app: AppConfig
+    paths: PathsConfig
+    serial: SerialConfig
+    chime: ChimeConfig
+    lanes: list[LaneConfig]
+
+def _to_abs(p: str) -> Path:
+    """相対パスなら PROJECT_ROOT 基準の絶対パスにする"""
+    path = Path(p)
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+def load_config(path: Path | None = None) -> Config:
+    """設定ファイルを読む. path を省略すると PROJECT_ROOT/config.toml を読む."""
+    if path is None:
+        path = PROJECT_ROOT / "config.toml"
+    if not path.exists():
+        sys.exit(
+            f"[Error] 設定ファイルがありません: {path}\n"
+            "config.example.toml を config.toml にコピーしてください."
+        )
+    with open(path, "rb") as f: # tomllib はバイナリモードで開く.
+        raw = tomllib.load(f)
+
+    paths = raw["paths"]
+    return Config(
+        app=AppConfig(**raw["app"]),
+        paths=PathsConfig(
+            memver_csv=_to_abs(paths["member_csv"]),
+            db=_to_abs(paths["db"]),
+            wav_dir=_to_abs(paths["wav_dir"]),
+        ),
+        serial=SerialConfig(**raw["serial"]),
+        chime=ChimeConfig(**raw["chime"]),
+        lanes=[LaneConfig(**lane) for lane in raw["lanes"]],
+    )
