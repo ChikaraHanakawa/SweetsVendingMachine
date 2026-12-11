@@ -33,6 +33,11 @@ class ChimeConfig:
     weekdays_only: bool
 
 @dataclass(frozen=True)
+class NfcConfig:
+    device: str = "usb"
+    debounce_sec: float = 3.0 # 同じカードをこの秒数以内に読んでも無視する
+
+@dataclass(frozen=True)
 class LaneConfig:
     id: int
     name: str
@@ -73,5 +78,6 @@ def load_config(path: Path | None = None) -> Config:
         ),
         serial=SerialConfig(**raw["serial"]),
         chime=ChimeConfig(**raw["chime"]),
+        nfc=NfcConfig(**raw.get("nfc", {})), # [nfc] がなければ規定値
         lanes=[LaneConfig(**lane) for lane in raw["lanes"]],
     )
