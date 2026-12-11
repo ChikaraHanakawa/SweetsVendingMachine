@@ -18,7 +18,7 @@ from vending.inventory import Inventory
 from vending.members import CsvMemberRepository
 from vending.nfc_reader import NfcWorker
 from vending.sound import Sound
-from vending.usage import UsageStore
+from vending.usage import CsvUsageStore
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +43,8 @@ def main() -> None:
     controller = Controller(
         config,
         members=CsvMemberRepository(config.paths.member_csv),
-        usage=UsageStore(config.paths.db),
-        inventory=Inventory(config.paths.db),
+        usage=CsvUsageStore(config.paths.usage_csv, config.app.day_boundary_hour),
+        inventory=Inventory(config.paths.inventory_json, config.lanes),
         dispenser=MockDispenser(),
         sound=Sound(config.paths.wav_dir),
     )
