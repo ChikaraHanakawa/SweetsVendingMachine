@@ -67,7 +67,7 @@ def load_config(path: Path | None = None) -> Config:
     return Config(
         app=AppConfig(**raw["app"]),
         paths=PathsConfig(
-            memver_csv=_to_abs(paths["member_csv"]),
+            member_csv=_to_abs(paths["member_csv"]),
             db=_to_abs(paths["db"]),
             wav_dir=_to_abs(paths["wav_dir"]),
         ),
