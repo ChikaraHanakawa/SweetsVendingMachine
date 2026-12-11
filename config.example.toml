@@ -5,7 +5,8 @@ day_boundary_hour = 0
 
 [paths]
 member_csv = "database/member.csv"
-db = "database/vending.db"
+usage_csv = "database/usage.csv"            # 利用記録
+inventory_json = "database/inventory.json"  # 在庫数
 wav_dir = "database/wav"
 
 [serial]
