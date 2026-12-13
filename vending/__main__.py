@@ -12,6 +12,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
+from vending.chime import ChimeScheduler
 from vending.config import load_config
 from vending.controller import Controller
 from vending.dispenser import MockDispenser
@@ -40,6 +41,7 @@ def main() -> None:
     )
 
     app = QGuiApplication(sys.argv)
+    sound = Sound(config.paths.wav_dir)
 
     controller = Controller(
         config,
@@ -48,7 +50,7 @@ def main() -> None:
         inventory=Inventory(config.paths.inventory_json, config.lanes),
         # VENDING_MOCK_FAIL=1 で起動すると，払い出しが必ず失敗する（失敗時の画面の確認用）
         dispenser=MockDispenser(fail=os.environ.get("VENDING_MOCK_FAIL") == "1"),
-        sound=Sound(config.paths.wav_dir),
+        sound=sound,
     )
 
     engine = QQmlApplicationEngine()
@@ -63,6 +65,10 @@ def main() -> None:
     window = roots[0]
     if config.app.fullscreen:
         window.showFullScreen()
+
+    # ---- 退室チャイム ----
+    chime = ChimeScheduler(config.chime, sound)
+    chime.start()
 
     # ---- NFC 読み取りスレッド ----
     nfc_worker = NfcWorker(config.nfc)
