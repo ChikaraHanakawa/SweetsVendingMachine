@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import logging.handlers
 import os
 import signal
 import sys
@@ -13,7 +14,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 from vending.chime import ChimeScheduler
-from vending.config import Config, load_config
+from vending.config import PROJECT_ROOT, Config, load_config
 from vending.controller import Controller
 from vending.dispenser import Dispenser, MockDispenser, SerialDispenser
 from vending.inventory import Inventory
@@ -25,6 +26,22 @@ from vending.usage import CsvUsageStore
 logger = logging.getLogger(__name__)
 
 QML_MAIN = Path(__file__).resolve().parent / "qml" / "Main.qml"
+LOG_PATH = PROJECT_ROOT / "database" / "vending.log"
+
+
+def setup_logging() -> None:
+    """ログを端末と database/vending.log"""
+    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=[
+            logging.StreamHandler(),
+            logging.handlers.RotatingFileHandler(
+                LOG_PATH, maxBytes=1_000_000, backupCount=5, encoding="utf-8"
+            ),
+        ],
+    )
 
 
 def make_dispenser(config: Config) -> Dispenser:
@@ -38,10 +55,7 @@ def make_dispenser(config: Config) -> Dispenser:
 
 
 def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    )
+    setup_logging()
     logging.getLogger("nfc").setLevel(logging.CRITICAL)  # nfcpy 自身のログは抑え，こちらで出す
 
     config = load_config()
