@@ -13,9 +13,9 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 from vending.chime import ChimeScheduler
-from vending.config import load_config
+from vending.config import Config, load_config
 from vending.controller import Controller
-from vending.dispenser import MockDispenser
+from vending.dispenser import Dispenser, MockDispenser, SerialDispenser
 from vending.inventory import Inventory
 from vending.members import CsvMemberRepository
 from vending.nfc_reader import NfcWorker
@@ -25,6 +25,16 @@ from vending.usage import CsvUsageStore
 logger = logging.getLogger(__name__)
 
 QML_MAIN = Path(__file__).resolve().parent / "qml" / "Main.qml"
+
+
+def make_dispenser(config: Config) -> Dispenser:
+    """[serial] enabled = true なら Arduino，そうでなければダミーで払い出す．"""
+    if config.serial.enabled:
+        logger.info("払い出し: Arduino (%s)", config.serial.port)
+        return SerialDispenser(config.serial.port, config.serial.baud, config.serial.timeout_sec)
+    logger.info("払い出し: ダミー（MockDispenser）")
+    # VENDING_MOCK_FAIL=1 で起動すると，払い出しが必ず失敗する（失敗時の画面の確認用）
+    return MockDispenser(fail=os.environ.get("VENDING_MOCK_FAIL") == "1")
 
 
 def main() -> None:
@@ -48,8 +58,7 @@ def main() -> None:
         members=CsvMemberRepository(config.paths.member_csv),
         usage=CsvUsageStore(config.paths.usage_csv, config.app.day_boundary_hour),
         inventory=Inventory(config.paths.inventory_json, config.lanes),
-        # VENDING_MOCK_FAIL=1 で起動すると，払い出しが必ず失敗する（失敗時の画面の確認用）
-        dispenser=MockDispenser(fail=os.environ.get("VENDING_MOCK_FAIL") == "1"),
+        dispenser=make_dispenser(config),
         sound=sound,
     )
 
