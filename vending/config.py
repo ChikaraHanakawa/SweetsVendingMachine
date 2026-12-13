@@ -30,6 +30,7 @@ class SerialConfig:
     port: str
     baud: int
     timeout_sec: float
+    enabled: bool = False  # true: Arduino で払い出す / false: ダミー（MockDispenser）
 
 
 @dataclass(frozen=True)
