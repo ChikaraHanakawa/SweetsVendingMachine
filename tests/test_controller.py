@@ -1,0 +1,147 @@
+"""Controller（状態遷移）のテスト．音声と払い出しはダミーを使う．"""
+import dataclasses
+import time
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QCoreApplication
+
+from vending.config import PROJECT_ROOT, LaneConfig, load_config
+from vending.controller import Controller
+from vending.dispenser import MockDispenser
+from vending.inventory import Inventory
+from vending.members import CsvMemberRepository
+from vending.usage import CsvUsageStore
+
+MEMBER = "1234567"
+
+
+class FakeSound:
+    """鳴らした音の名前を記録するだけ．"""
+
+    def __init__(self) -> None:
+        self.played: list[str] = []
+
+    def play(self, name: str) -> None:
+        self.played.append(name)
+
+
+@pytest.fixture(scope="module")
+def app() -> QCoreApplication:
+    return QCoreApplication.instance() or QCoreApplication([])
+
+
+def make(tmp_path: Path, lanes: int = 2, fail: bool = False, delay: float = 0.0) -> Controller:
+    config = load_config(PROJECT_ROOT / "config.example.toml")
+    config = dataclasses.replace(
+        config, lanes=[LaneConfig(id=i, name=f"L{i}", capacity=2) for i in range(1, lanes + 1)]
+    )
+    (tmp_path / "m.csv").write_text(f"{MEMBER},山田太郎\n", encoding="utf-8")
+    c = Controller(
+        config,
+        members=CsvMemberRepository(tmp_path / "m.csv"),
+        usage=CsvUsageStore(tmp_path / "u.csv", 0),
+        inventory=Inventory(tmp_path / "i.json", config.lanes),
+        dispenser=MockDispenser(delay_sec=delay, fail=fail),
+        sound=FakeSound(),
+    )
+    c.MESSAGE_MS = c.ERROR_MS = c.SELECT_TIMEOUT_MS = 100
+    return c
+
+
+def wait_state(app: QCoreApplication, c: Controller, state: str, timeout: float = 2.0) -> None:
+    """Qt のイベントを回しながら，state になるまで待つ．"""
+    deadline = time.monotonic() + timeout
+    while c.property("state") != state:
+        if time.monotonic() > deadline:
+            raise AssertionError(f"{state} になりませんでした（今は {c.property('state')}）")
+        app.processEvents()
+        time.sleep(0.01)
+
+
+def test_not_member(app, tmp_path: Path) -> None:
+    c = make(tmp_path)
+    c.onCardRead("7654321")
+    assert c.property("state") == "MESSAGE"
+    assert c.sound.played == ["not_reg_student"]
+    wait_state(app, c, "IDLE")  # 表示時間が過ぎたら待機に戻る
+
+
+def test_select_and_dispense(app, tmp_path: Path) -> None:
+    c = make(tmp_path)
+    c.onCardRead(MEMBER)
+    assert c.property("state") == "SELECT"
+    c.selectLane(2)
+    assert c.property("state") == "DISPENSING"
+    wait_state(app, c, "DONE")
+    assert c.usage.has_used(MEMBER, datetime.now())
+    assert c.inventory.get(2) == 1
+    assert c.sound.played == ["reg_student", "dispensed"]
+
+
+def test_already_used(app, tmp_path: Path) -> None:
+    c = make(tmp_path)
+    c.usage.record(MEMBER, 1, datetime.now())
+    c.onCardRead(MEMBER)
+    assert c.property("state") == "MESSAGE"
+    assert c.sound.played == ["already_used"]
+
+
+def test_all_sold_out(app, tmp_path: Path) -> None:
+    c = make(tmp_path)
+    c.inventory.refill(1, 0)
+    c.inventory.refill(2, 0)
+    c.onCardRead(MEMBER)
+    assert c.property("state") == "MESSAGE"
+    assert c.sound.played == ["sold_out"]
+
+
+def test_sold_out_lane_cannot_be_selected(app, tmp_path: Path) -> None:
+    c = make(tmp_path)
+    c.inventory.refill(1, 0)
+    c.onCardRead(MEMBER)
+    c.selectLane(1)
+    assert c.property("state") == "SELECT"
+
+
+def test_single_lane_skips_select(app, tmp_path: Path) -> None:
+    c = make(tmp_path, lanes=1)
+    c.onCardRead(MEMBER)
+    assert c.property("state") == "DISPENSING"
+    wait_state(app, c, "DONE")
+    assert c.inventory.get(1) == 1
+
+
+def test_failure_is_not_recorded(app, tmp_path: Path) -> None:
+    c = make(tmp_path, fail=True)
+    c.onCardRead(MEMBER)
+    c.selectLane(1)
+    wait_state(app, c, "ERROR")
+    assert not c.usage.has_used(MEMBER, datetime.now())
+    assert c.inventory.get(1) == 2
+    # 失敗した人は，もう一度かざせる
+    c.onCardRead(MEMBER)
+    assert c.property("state") == "SELECT"
+
+
+def test_cancel(app, tmp_path: Path) -> None:
+    c = make(tmp_path)
+    c.onCardRead(MEMBER)
+    c.cancel()
+    assert c.property("state") == "IDLE"
+
+
+def test_select_timeout(app, tmp_path: Path) -> None:
+    c = make(tmp_path)
+    c.onCardRead(MEMBER)
+    wait_state(app, c, "IDLE")
+
+
+def test_card_ignored_while_dispensing(app, tmp_path: Path) -> None:
+    c = make(tmp_path, delay=0.3)
+    c.onCardRead(MEMBER)
+    c.selectLane(1)
+    c.onCardRead("7654321")
+    assert c.property("state") == "DISPENSING"
+    wait_state(app, c, "DONE")

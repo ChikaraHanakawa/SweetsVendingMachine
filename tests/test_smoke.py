@@ -17,6 +17,7 @@ MODULES = [
     "vending.sound",
     "vending.chime",
     "vending.controller",
+    "vending.flow",
 ]
 
 
