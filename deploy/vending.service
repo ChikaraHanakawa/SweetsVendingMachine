@@ -1,0 +1,16 @@
+# SweetsVendingMachine をデスクトップにログインしたら自動で起動する
+
+[Unit]
+Description=SweetsVendingMachine
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+WorkingDirectory=%h/work/SweetsVendingMachine
+ExecStart=%h/work/SweetsVendingMachine/.venv/bin/vending
+# 異常終了したら 5 秒後に起動し直す．管理画面の「アプリ終了」（正常終了）では起動し直さない
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
