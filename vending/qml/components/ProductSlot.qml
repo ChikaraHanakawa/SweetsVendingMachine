@@ -45,6 +45,7 @@ Item {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "¥" + root.price
+                visible: root.price > 0  // 0 なら値段を出さない
                 font.pixelSize: 22
                 font.bold: true
                 color: "#FFE082"
