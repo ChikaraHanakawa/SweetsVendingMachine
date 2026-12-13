@@ -6,7 +6,7 @@ import threading
 from datetime import datetime
 from enum import Enum
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, Slot
 
 from vending.config import Config
 from vending.dispenser import DispenseError, Dispenser
@@ -26,6 +26,7 @@ class State(Enum):
     DONE = "DONE"              # 完了
     MESSAGE = "MESSAGE"        # 未登録・利用済み・売り切れ・読み取りエラーの案内
     ERROR = "ERROR"            # 払い出し失敗
+    ADMIN = "ADMIN"            # 管理画面
 
 
 # 判定結果ごとの（画面の文言，音声ファイル名）
@@ -54,6 +55,7 @@ class Controller(QObject):
     MESSAGE_MS = 3000
     ERROR_MS = 6000
     SELECT_TIMEOUT_MS = 30000
+    ADMIN_TIMEOUT_MS = 120000
 
     def __init__(
         self,
@@ -96,7 +98,13 @@ class Controller(QObject):
 
     def _get_lanes(self) -> list[dict]:
         return [
-            {"id": lane.id, "name": lane.name, "soldOut": self.inventory.get(lane.id) == 0}
+            {
+                "id": lane.id,
+                "name": lane.name,
+                "stock": self.inventory.get(lane.id),
+                "capacity": lane.capacity,
+                "soldOut": self.inventory.get(lane.id) == 0,
+            }
             for lane in self.config.lanes
         ]
 
@@ -113,6 +121,12 @@ class Controller(QObject):
     def onCardRead(self, student_id: str) -> None:
         if self._state not in ACCEPT_CARD_STATES:
             logger.info("%s 中なのでカードを無視します: %s", self._state.value, student_id)
+            return
+
+        if student_id in self.config.app.admin_ids:
+            logger.info("管理者のカード: %s", student_id)
+            self.lanesChanged.emit()
+            self._go(State.ADMIN, "在庫を調整できます", self.ADMIN_TIMEOUT_MS)
             return
 
         result, member = check_card(
@@ -157,6 +171,42 @@ class Controller(QObject):
         if self._state is State.SELECT:
             logger.info("選択をやめました")
             self._back_to_idle()
+
+    # ---- 管理画面の操作 ----
+
+    @Slot(int)
+    def refillLane(self, lane: int) -> None:
+        """満タンにする．"""
+        if self._state is State.ADMIN:
+            self.inventory.refill(lane)
+            self._admin_changed(f"レーン {lane} を満タンにしました")
+
+    @Slot(int, int)
+    def adjustStock(self, lane: int, delta: int) -> None:
+        """在庫数を delta だけ増減する（0〜容量の範囲に収める）．"""
+        if self._state is not State.ADMIN:
+            return
+        capacity = next(x.capacity for x in self.config.lanes if x.id == lane)
+        count = min(max(self.inventory.get(lane) + delta, 0), capacity)
+        self.inventory.refill(lane, count)
+        self._admin_changed(f"レーン {lane} の在庫を {count} にしました")
+
+    @Slot()
+    def closeAdmin(self) -> None:
+        if self._state is State.ADMIN:
+            self._back_to_idle()
+
+    @Slot()
+    def quitApp(self) -> None:
+        """アプリを終了する（メンテナンス用）．"""
+        if self._state is State.ADMIN:
+            logger.info("管理画面からアプリを終了します")
+            QCoreApplication.quit()
+
+    def _admin_changed(self, text: str) -> None:
+        logger.info("管理: %s", text)
+        self.lanesChanged.emit()
+        self._go(State.ADMIN, text, self.ADMIN_TIMEOUT_MS)  # 操作したら放置タイマーを延ばす
 
     @Slot(str)
     def injectCard(self, student_id: str) -> None:
