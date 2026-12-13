@@ -15,6 +15,7 @@ class AppConfig:
     fullscreen: bool
     dev_mode: bool
     day_boundary_hour: int
+    admin_ids: tuple[str, ...] = ()  # 管理者の学籍番号．かざすと管理画面が出る
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,7 @@ def load_config(path: Path | None = None) -> Config:
 
     paths = raw["paths"]
     return Config(
-        app=AppConfig(**raw["app"]),
+        app=AppConfig(**{**raw["app"], "admin_ids": tuple(raw["app"].get("admin_ids", []))}),
         paths=PathsConfig(
             member_csv=_to_abs(paths["member_csv"]),
             usage_csv=_to_abs(paths.get("usage_csv", "database/usage.csv")),
