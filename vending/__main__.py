@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import sys
 import threading
@@ -45,7 +46,8 @@ def main() -> None:
         members=CsvMemberRepository(config.paths.member_csv),
         usage=CsvUsageStore(config.paths.usage_csv, config.app.day_boundary_hour),
         inventory=Inventory(config.paths.inventory_json, config.lanes),
-        dispenser=MockDispenser(),
+        # VENDING_MOCK_FAIL=1 で起動すると，払い出しが必ず失敗する（失敗時の画面の確認用）
+        dispenser=MockDispenser(fail=os.environ.get("VENDING_MOCK_FAIL") == "1"),
         sound=Sound(config.paths.wav_dir),
     )
 
