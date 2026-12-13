@@ -145,3 +145,44 @@ def test_card_ignored_while_dispensing(app, tmp_path: Path) -> None:
     c.onCardRead("7654321")
     assert c.property("state") == "DISPENSING"
     wait_state(app, c, "DONE")
+
+
+ADMIN = "9999999"
+
+
+def make_admin(tmp_path: Path) -> Controller:
+    c = make(tmp_path)
+    c.config = dataclasses.replace(
+        c.config, app=dataclasses.replace(c.config.app, admin_ids=(ADMIN,))
+    )
+    return c
+
+
+def test_admin_card_opens_admin(app, tmp_path: Path) -> None:
+    c = make_admin(tmp_path)
+    c.onCardRead(ADMIN)
+    assert c.property("state") == "ADMIN"
+
+
+def test_admin_refill_and_adjust(app, tmp_path: Path) -> None:
+    c = make_admin(tmp_path)
+    c.inventory.refill(1, 0)
+    c.onCardRead(ADMIN)
+    c.adjustStock(1, 1)
+    assert c.inventory.get(1) == 1
+    c.adjustStock(1, -5)  # 0 より下にはならない
+    assert c.inventory.get(1) == 0
+    c.adjustStock(1, 9)   # 容量（2）より上にはならない
+    assert c.inventory.get(1) == 2
+    c.inventory.refill(1, 0)
+    c.refillLane(1)
+    assert c.inventory.get(1) == 2
+    c.closeAdmin()
+    assert c.property("state") == "IDLE"
+
+
+def test_admin_actions_ignored_outside_admin(app, tmp_path: Path) -> None:
+    c = make_admin(tmp_path)
+    c.inventory.refill(1, 0)
+    c.refillLane(1)
+    assert c.inventory.get(1) == 0
