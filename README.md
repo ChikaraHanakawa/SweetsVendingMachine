@@ -1,124 +1,90 @@
 # SweetsVendingMachine-研究室菓子自販機システム
 
-PaSoRi（Sony RC-S380）で学生証（FeliCa）を読み取って利用者を認証し，研究室の菓子を
-払い出す自動販売機システムです．利用は一人一日一個に制限し，払い出しやレーン選択に
-あわせてずんだもんの音声・効果音を再生します．あわせて21:30に退室を促すチャイムを鳴らします．
+PaSoRi（RC-S380）で学生証（FeliCa）を読み取って利用者を認証し，研究室の菓子を払い出す自動販売機です．
+利用は一人一日一個．払い出しにあわせてずんだもんの音声を再生し，21:30 に退室を促すチャイムを鳴らします．
 
-C++で動作予定．学生証の読み取りにはPasoriを持ちます．
-音声再生は SFML，利用者情報は Notion API による管理を予定しています．
+Raspberry Pi 側は Python（GUI は PySide6 + QML），モータの制御は Arduino が行います．
 
-## 想定する動作（自販機としての最終形）
+## 構成
 
-1. NFCリーダーに学生証をかざす
-2. FeliCaから学籍番号を読み取る
-3. Notion上の学生データベースと照合し，登録メンバーか，当日まだ利用していないかを判定する
-4. GUI（WPF）でレーン（商品）を選択する
-5. Arduino 経由でモータを制御し，選択されたレーンから商品を1個払い出す
-6. 払い出しにあわせて効果音を再生し，利用記録を更新する（毎日0時にリセット）
-7. 21:30に退室を促すチャイムを再生する
+図は [`docs/diagrams/`](docs/diagrams/) の `.drawio` から書き出した SVG です．図を直したら SVG も書き出し直してください（`drawio -x -f svg -o docs/diagrams/<名前>.svg docs/diagrams/<名前>.drawio`）．
 
-![システム構成図](assets/SweetsVendingMachine-SystemConfigurationDiagram.png)
+### 全体構成
 
-## 筐体（ハードウェア）
+![全体構成](docs/diagrams/system.svg)
 
-3Dプリンタ製．4レーンで袋菓子を螺旋状のリングで落とす．
-- TTモータ（DCギヤモータ）
-- Pasori (RC-S380)
-- Raspberry Pi5 (8GB)
-- Urduino Uno
+### ソフトウェア構成（`vending/`）
 
-## 依存関係
+![ソフトウェア構成](docs/diagrams/software.svg)
 
-### システムパッケージ
+### 画面の状態遷移
 
-```bash
-# Ubuntu / Debian
-sudo apt -y update
-sudo apt install cmake libsfml-dev
-sudo apt install build-essential libusb-1.0-0-dev usbutils
-```
+![画面の状態遷移](docs/diagrams/state.svg)
 
-### Python パッケージ
+## 動作環境
 
-`uv` で管理しています．未インストールの場合は導入してください．
+- Raspberry Pi 5 + Ubuntu 24.04，タッチパネル，スピーカー，PaSoRi RC-S380，Arduino
+- Python 3.12（[uv](https://docs.astral.sh/uv/) で管理）
+- 筐体は [`hardware/`](hardware/) を参照
+
+## セットアップ
 
 ```bash
 pip install uv
-```
+uv sync
 
-依存パッケージはリポジトリルートで `uv sync` を実行すると，`pyproject.toml` / `uv.lock` に
-従って仮想環境（`.venv`）に一括導入されます（後述のビルド手順を参照）．
-
-## USBデバイスの権限設定（Linux）
-
-一般ユーザーが PaSoRi（RC-S380）にアクセスできるよう，udev ルールを設定します．
-
-```bash
-# udev ルール作成（RC-S380: idVendor=054c, idProduct=06c1）
+# USB の権限（PaSoRi・Arduino）．反映には再ログインが必要
 echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="06c1", MODE="0666", GROUP="plugdev"' \
     | sudo tee /etc/udev/rules.d/99-pasori.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+sudo usermod -aG plugdev,dialout $USER
 
-# ルール反映
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-
-# ユーザーを plugdev グループに追加
-sudo usermod -aG plugdev $USER
-
-# グループ確認（plugdev が含まれていれば OK）
-groups
+# 設定ファイル
+cp config.example.toml config.toml
 ```
 
-> グループ変更を反映するには一度ログアウト・ログインが必要です．
+`config.toml` の主な項目:
 
-### 動作確認
+| 項目 | 内容 |
+|---|---|
+| `[app] dev_mode` | 画面にダミーの学籍番号の入力欄を出す（開発用） |
+| `[app] admin_ids` | 管理者の学籍番号（かざすと在庫の管理画面） |
+| `[serial] enabled` | `true`: Arduino で払い出す / `false`: ダミー |
+| `[chime] time` | 退室チャイムの時刻 |
+| `[[lanes]]` | レーンごとの番号・名前・容量 |
+
+`database/`（Git 管理外）に置くもの:
+
+| ファイル | 内容 |
+|---|---|
+| `member.csv` | メンバー一覧（`学籍番号,氏名`）．手で作る |
+| `wav/*.wav` | 音声（非圧縮 PCM の WAV）．無くても動く |
+| `usage.csv`・`inventory.json`・`vending.log` | 利用記録・在庫・ログ．自動で作られる |
+
+## 実行・テスト
 
 ```bash
-python3 -c "import nfc; nfc.ContactlessFrontend('usb')"
+uv run vending     # 起動（Ctrl+C か，管理画面の「アプリ終了」で終了）
+uv run pytest      # テスト
 ```
 
-エラーが出なければ認識されています．
-
-## ビルド
+## 自動起動（Raspberry Pi）
 
 ```bash
-# リポジトリのルートで実行
-uv sync                                            # Python 仮想環境と依存パッケージを準備
-
-mkdir build && cd build
-cmake -DPython_EXECUTABLE=../.venv/bin/python ..   # CMake 設定
-make                                               # ビルド
+mkdir -p ~/.config/systemd/user
+cp deploy/vending.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now vending.service
 ```
-
-ビルドに成功すると `build/entry_system` が生成されます．
-
-## 実行
-
-wav ファイルのパスが相対パスのため，**プロジェクトルートからの実行を推奨**します．
-
-```bash
-# プロジェクトルートから実行（推奨）
-./build/entry_system
-```
-
-```bash
-# build ディレクトリから実行する場合
-cd build
-./entry_system
-```
-
-カードをかざすと学籍番号が読み取られ，登録／未登録に応じた音声が再生されます
-（払い出し等は実装後に動作します）．
-終了するには `Ctrl+C` を押してください．
-
-## 音量調整
-alsamixer -c 1
-↑で音量を上げる．Mでミュート解除．
-
-## メンバー登録
-検討中．
 
 ## ディレクトリ構成
 
 ```
+vending/          Raspberry Pi 側のアプリ（uv run vending）
+tests/            テスト（uv run pytest）
+deploy/           自動起動の設定（systemd）
+docs/diagrams/    構成図（.drawio が元データ，.svg は書き出し）
+hardware/         筐体（3D プリント部品）
+database/         Git 管理外（メンバー・音声・記録・ログ）
+src/ include/ CMakeLists.txt   旧 C++ 版（削除予定）
 ```
