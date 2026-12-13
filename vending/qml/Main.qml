@@ -21,6 +21,7 @@ Window {
         text: st === "IDLE" ? "学生証をかざしてください"
             : st === "SELECT" ? "お菓子を選んでね"
             : st === "DISPENSING" ? "準備中…"
+            : st === "ADMIN" ? "管理モード"
             : ""
         color: "white"
         font.pixelSize: 44
@@ -45,7 +46,7 @@ Window {
     // ---- 中央: 状態ごとの表示 ----
     Item {
         anchors.top: message.bottom
-        anchors.bottom: devRow.top
+        anchors.bottom: bottomBar.top
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.margins: 24
@@ -79,6 +80,56 @@ Window {
             fillMode: Image.PreserveAspectFit
         }
 
+        // 管理画面（在庫の調整）
+        Column {
+            visible: st === "ADMIN"
+            anchors.centerIn: parent
+            spacing: 12
+
+            Repeater {
+                model: controller.lanes
+
+                Row {
+                    spacing: 16
+
+                    Text {
+                        width: 240
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.id + ". " + modelData.name
+                        color: "white"
+                        font.pixelSize: 28
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        width: 110
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.stock + " / " + modelData.capacity
+                        color: modelData.soldOut ? "#EF9A9A" : "#FFE082"
+                        font.pixelSize: 28
+                        font.bold: true
+                    }
+                    Button {
+                        width: 72; height: 56
+                        text: "−"
+                        font.pixelSize: 28
+                        onClicked: controller.adjustStock(modelData.id, -1)
+                    }
+                    Button {
+                        width: 72; height: 56
+                        text: "+"
+                        font.pixelSize: 28
+                        onClicked: controller.adjustStock(modelData.id, 1)
+                    }
+                    Button {
+                        width: 120; height: 56
+                        text: "満タン"
+                        font.pixelSize: 24
+                        onClicked: controller.refillLane(modelData.id)
+                    }
+                }
+            }
+        }
+
         // 完了
         AnimatedImage {
             visible: st === "DONE"
@@ -91,15 +142,39 @@ Window {
         }
     }
 
-    // ---- 選択をやめる ----
-    BigButton {
-        visible: st === "SELECT"
+    // ---- 下のボタン列 ----
+    Item {
+        id: bottomBar
+        anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: devRow.top
-        anchors.margins: 24
-        text: "やめる"
-        baseColor: "#607D8B"
-        onClicked: controller.cancel()
+        anchors.margins: 16
+        height: 80
+
+        // 選択をやめる
+        BigButton {
+            visible: st === "SELECT"
+            anchors.right: parent.right
+            text: "やめる"
+            baseColor: "#607D8B"
+            onClicked: controller.cancel()
+        }
+
+        // 管理画面: アプリ終了 / 閉じる
+        BigButton {
+            visible: st === "ADMIN"
+            anchors.left: parent.left
+            text: "アプリ終了"
+            baseColor: "#C0392B"
+            onClicked: controller.quitApp()
+        }
+        BigButton {
+            visible: st === "ADMIN"
+            anchors.right: parent.right
+            text: "閉じる"
+            baseColor: "#607D8B"
+            onClicked: controller.closeAdmin()
+        }
     }
 
     // ---- dev_mode のときだけ: 学籍番号を手で入れて「かざした」ことにする ----
