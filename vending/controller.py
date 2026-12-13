@@ -2,38 +2,58 @@
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime
-from enum import Enum, auto
+from enum import Enum
 
-from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from vending.config import Config
-from vending.dispenser import Dispenser
-from vending.inventory import Inventory
+from vending.dispenser import DispenseError, Dispenser
+from vending.flow import CheckResult, available_lanes, check_card
+from vending.inventory import Inventory, OutOfStockError
 from vending.members import MemberRepository
 from vending.sound import Sound
 from vending.usage import UsageStore
 
 logger = logging.getLogger(__name__)
 
-READ_ERROR_TEXT = {
-    "not_student_card": "学生証ではありません",
-    "read_failed": "読み取りに失敗しました．もう一度かざしてください",
-}
-
 
 class State(Enum):
-    IDLE = auto()        # カード待ち
-    CHECK = auto()       # 認証中
-    SELECT = auto()      # レーン選択
-    DISPENSING = auto()  # 払い出し中
-    DONE = auto()        # 完了
-    MESSAGE = auto()     # 未登録・利用済み・売り切れなどの案内
-    ERROR = auto()       # 払い出し失敗など
+    IDLE = "IDLE"              # カード待ち
+    SELECT = "SELECT"          # レーン選択
+    DISPENSING = "DISPENSING"  # 払い出し中
+    DONE = "DONE"              # 完了
+    MESSAGE = "MESSAGE"        # 未登録・利用済み・売り切れ・読み取りエラーの案内
+    ERROR = "ERROR"            # 払い出し失敗
+
+
+# 判定結果ごとの（画面の文言，音声ファイル名）
+CHECK_FEEDBACK = {
+    CheckResult.NOT_MEMBER: ("登録されていないのだ", "not_reg_student"),
+    CheckResult.ALREADY_USED: ("今日はもう受け取ったのだ．また明日！", "already_used"),
+    CheckResult.SOLD_OUT: ("ぜんぶ売り切れなのだ…", "sold_out"),
+}
+
+READ_ERROR_TEXT = {
+    "not_student_card": "学生証ではないのだ",
+    "read_failed": "読み取りに失敗したのだ．もう一度かざしてね",
+}
+
+# カードを受け付ける状態（案内を表示している間も，次の人がかざせる）
+ACCEPT_CARD_STATES = (State.IDLE, State.MESSAGE, State.DONE, State.ERROR)
 
 
 class Controller(QObject):
+    stateChanged = Signal()
     messageChanged = Signal()
+    lanesChanged = Signal()
+    dispenseFinished = Signal(int, str)  # (レーン, エラー文．成功なら空文字)
+
+    # 表示時間（ミリ秒）．テストでは短くする
+    MESSAGE_MS = 3000
+    ERROR_MS = 6000
+    SELECT_TIMEOUT_MS = 30000
 
     def __init__(
         self,
@@ -51,20 +71,36 @@ class Controller(QObject):
         self.inventory = inventory
         self.dispenser = dispenser
         self.sound = sound
-        self.state = State.IDLE
+
+        self._state = State.IDLE
         self._message = ""
+        self._student_id: str | None = None  # 認証済みで，まだ受け取っていない人
+
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._back_to_idle)
+        # 払い出しスレッドからの完了通知は，この Signal でメインスレッドに戻す
+        self.dispenseFinished.connect(self._on_dispense_finished)
 
     # ---- QML に公開するプロパティ ----
+
+    def _get_state(self) -> str:
+        return self._state.value
+
+    state = Property(str, _get_state, notify=stateChanged)
 
     def _get_message(self) -> str:
         return self._message
 
-    def _set_message(self, text: str) -> None:
-        # 同じ文字列だと画面が変わらないので，時刻を付けて毎回変化させる
-        self._message = f"{text}  ({datetime.now():%H:%M:%S})"
-        self.messageChanged.emit()
-
     message = Property(str, _get_message, notify=messageChanged)
+
+    def _get_lanes(self) -> list[dict]:
+        return [
+            {"id": lane.id, "name": lane.name, "soldOut": self.inventory.get(lane.id) == 0}
+            for lane in self.config.lanes
+        ]
+
+    lanes = Property("QVariantList", _get_lanes, notify=lanesChanged)
 
     def _get_dev_mode(self) -> bool:
         return self.config.app.dev_mode
@@ -75,13 +111,52 @@ class Controller(QObject):
 
     @Slot(str)
     def onCardRead(self, student_id: str) -> None:
-        self._set_message(f"学籍番号: {student_id}")
+        if self._state not in ACCEPT_CARD_STATES:
+            logger.info("%s 中なのでカードを無視します: %s", self._state.value, student_id)
+            return
+
+        result, member = check_card(
+            student_id, datetime.now(), self.members, self.usage, self.inventory, self._lane_ids()
+        )
+        logger.info("判定: %s → %s", student_id, result.name)
+        if result is not CheckResult.OK:
+            text, sound = CHECK_FEEDBACK[result]
+            self.sound.play(sound)
+            self._go(State.MESSAGE, text, self.MESSAGE_MS)
+            return
+
+        assert member is not None
+        self._student_id = student_id
+        self.sound.play("reg_student")
+        if len(self.config.lanes) == 1:
+            self._start_dispense(self.config.lanes[0].id)
+        else:
+            self.lanesChanged.emit()  # 最新の在庫で選択画面を出す
+            self._go(State.SELECT, f"{member.name} さん，どれにする？", self.SELECT_TIMEOUT_MS)
 
     @Slot(str)
     def onReadError(self, kind: str) -> None:
-        self._set_message(READ_ERROR_TEXT.get(kind, kind))
+        if self._state not in ACCEPT_CARD_STATES:
+            return
+        self.sound.play("error_student")
+        self._go(State.MESSAGE, READ_ERROR_TEXT.get(kind, kind), self.MESSAGE_MS)
 
     # ---- QML から呼ぶ操作 ----
+
+    @Slot(int)
+    def selectLane(self, lane: int) -> None:
+        if self._state is not State.SELECT:
+            return
+        if lane not in available_lanes(self.inventory, self._lane_ids()):
+            logger.info("売り切れのレーンは選べません: %d", lane)
+            return
+        self._start_dispense(lane)
+
+    @Slot()
+    def cancel(self) -> None:
+        if self._state is State.SELECT:
+            logger.info("選択をやめました")
+            self._back_to_idle()
 
     @Slot(str)
     def injectCard(self, student_id: str) -> None:
@@ -91,10 +166,61 @@ class Controller(QObject):
             logger.info("ダミーカード: %s", student_id)
             self.onCardRead(student_id)
 
-    @Slot(int)
-    def selectLane(self, lane: int) -> None:
-        raise NotImplementedError
+    # ---- 払い出し ----
 
-    @Slot()
-    def cancel(self) -> None:
-        raise NotImplementedError
+    def _start_dispense(self, lane: int) -> None:
+        self._go(State.DISPENSING, "出てくるまで待っててね")
+        # dispense() は終わるまで戻らないので，別スレッドで呼ぶ（画面を固めない）
+        threading.Thread(target=self._dispense_worker, args=(lane,), name="dispense", daemon=True).start()
+
+    def _dispense_worker(self, lane: int) -> None:
+        try:
+            self.dispenser.dispense(lane)
+            error = ""
+        except DispenseError as e:
+            error = str(e) or "払い出しに失敗しました"
+        except Exception as e:  # 想定外でも画面を止めない
+            logger.exception("払い出し中に想定外のエラー")
+            error = f"想定外のエラー: {e}"
+        self.dispenseFinished.emit(lane, error)
+
+    @Slot(int, str)
+    def _on_dispense_finished(self, lane: int, error: str) -> None:
+        student_id = self._student_id
+        self._student_id = None
+        if error or student_id is None:
+            # 失敗したら記録しない → その人はもう一度かざせる
+            logger.error("払い出しに失敗しました (レーン %d): %s", lane, error)
+            self.sound.play("dispense_error")
+            self._go(State.ERROR, "うまく出せなかったのだ…\nもう一度かざしてね", self.ERROR_MS)
+            return
+
+        # 成功してから記録する
+        self.usage.record(student_id, lane, datetime.now())
+        try:
+            self.inventory.decrement(lane)
+        except OutOfStockError:
+            logger.warning("在庫数 0 のレーン %d から出ました．在庫数を確認してください", lane)
+        self.lanesChanged.emit()
+        self.sound.play("dispensed")
+        self._go(State.DONE, "どうぞなのだ！", self.MESSAGE_MS)
+
+    # ---- 内部 ----
+
+    def _lane_ids(self) -> list[int]:
+        return [lane.id for lane in self.config.lanes]
+
+    def _go(self, state: State, message: str, timeout_ms: int | None = None) -> None:
+        """状態を変える．timeout_ms を指定すると，その時間後に IDLE へ戻る．"""
+        self._timer.stop()
+        self._state = state
+        self._message = message
+        self.stateChanged.emit()
+        self.messageChanged.emit()
+        if timeout_ms is not None:
+            self._timer.start(timeout_ms)
+        logger.info("状態: %s %s", state.value, message.replace("\n", " "))
+
+    def _back_to_idle(self) -> None:
+        self._student_id = None
+        self._go(State.IDLE, "")
