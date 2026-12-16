@@ -7,8 +7,6 @@ Raspberry Pi 側は Python（GUI は PySide6 + QML），モータの制御は Ar
 
 ## 構成
 
-図は [`docs/diagrams/`](docs/diagrams/) の `.drawio` から書き出した SVG です．図を直したら SVG も書き出し直してください（`drawio -x -f svg -o docs/diagrams/<名前>.svg docs/diagrams/<名前>.drawio`）．
-
 ### 全体構成
 
 ![全体構成](docs/diagrams/system.svg)
