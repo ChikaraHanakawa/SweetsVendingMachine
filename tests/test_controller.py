@@ -228,3 +228,25 @@ def test_admin_info(app, tmp_path: Path) -> None:
     assert info["PaSoRi"] == "接続中"
     assert info["メンバー"] == "1 人"
     assert info["今日の利用"] == "1 人"
+
+
+class FakeNotionSync:
+    def __init__(self) -> None:
+        self.requests = 0
+
+    def status(self) -> str:
+        return "12:34 に同期．未送信 0 件"
+
+    def request(self) -> None:
+        self.requests += 1
+
+
+def test_admin_sync_notion(app, tmp_path: Path) -> None:
+    c = make_admin(tmp_path)
+    c.notion = FakeNotionSync()
+    c.syncNotion()                # 管理画面でなければ何もしない
+    assert c.notion.requests == 0
+    c.onCardRead(ADMIN)
+    c.syncNotion()
+    assert c.notion.requests == 1
+    assert c.property("adminInfo")[-1]["value"] == "12:34 に同期．未送信 0 件"

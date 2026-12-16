@@ -48,6 +48,12 @@ class NfcConfig:
 
 
 @dataclass(frozen=True)
+class NotionConfig:
+    enabled: bool = False    # true: メンバーを Notion から取り込み，利用記録を Notion に送る
+    interval_min: float = 5  # 同期の間隔（分）
+
+
+@dataclass(frozen=True)
 class LaneConfig:
     id: int
     name: str
@@ -61,6 +67,7 @@ class Config:
     serial: SerialConfig
     chime: ChimeConfig
     nfc: NfcConfig
+    notion: NotionConfig
     lanes: list[LaneConfig]
 
 
@@ -95,5 +102,6 @@ def load_config(path: Path | None = None) -> Config:
         serial=SerialConfig(**raw["serial"]),
         chime=ChimeConfig(**raw["chime"]),
         nfc=NfcConfig(**raw.get("nfc", {})),  # [nfc] が無ければ既定値
+        notion=NotionConfig(**raw.get("notion", {})),
         lanes=[LaneConfig(**lane) for lane in raw["lanes"]],
     )

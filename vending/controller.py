@@ -14,6 +14,7 @@ from vending.dispenser import DispenseError, Dispenser
 from vending.flow import CheckResult, available_lanes, check_card
 from vending.inventory import Inventory, OutOfStockError
 from vending.members import MemberRepository
+from vending.notion_sync import NotionSync
 from vending.sound import Sound
 from vending.usage import UsageStore
 
@@ -99,6 +100,7 @@ class Controller(QObject):
         inventory: Inventory,
         dispenser: Dispenser,
         sound: Sound,
+        notion: NotionSync | None = None,
     ) -> None:
         super().__init__()
         self.config = config
@@ -107,6 +109,7 @@ class Controller(QObject):
         self.inventory = inventory
         self.dispenser = dispenser
         self.sound = sound
+        self.notion = notion
 
         self._state = State.IDLE
         self._message = ""
@@ -173,9 +176,16 @@ class Controller(QObject):
             ("開発モード", "ON（本番では OFF にする）" if cfg.app.dev_mode else "OFF"),
             ("IP アドレス", local_ip()),
         ]
+        if self.notion is not None:
+            rows.append(("Notion", self.notion.status()))
         return [{"label": label, "value": value} for label, value in rows]
 
     adminInfo = Property("QVariantList", _get_admin_info, notify=adminInfoChanged)
+
+    def _get_notion_enabled(self) -> bool:
+        return self.notion is not None
+
+    notionEnabled = Property(bool, _get_notion_enabled, constant=True)
 
     def _get_recent_log(self) -> str:
         try:
@@ -280,6 +290,13 @@ class Controller(QObject):
         if self._state is State.ADMIN:
             self._timer.start(self.ADMIN_TIMEOUT_MS)  # 操作したので放置タイマーを延ばす
             self.adminInfoChanged.emit()
+
+    @Slot()
+    def syncNotion(self) -> None:
+        """Notion と今すぐ同期する．終わると「状態」の表示が変わる．"""
+        if self._state is State.ADMIN and self.notion is not None:
+            self.notion.request()
+            self._admin_changed("Notion との同期を始めました")
 
     @Slot(str)
     def playSound(self, name: str) -> None:

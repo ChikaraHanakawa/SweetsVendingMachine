@@ -24,6 +24,10 @@ weekdays_only = false
 device = "usb"
 debounce_sec = 3.0
 
+[notion]                   # トークンと表の ID は .env に書く
+enabled = false            # true: メンバーと利用記録を Notion と同期する
+interval_min = 5           # 同期の間隔（分）
+
 [[lanes]]                  # レーン数だけ並べる
 id = 1
 name = "べビスタ"

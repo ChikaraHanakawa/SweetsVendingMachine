@@ -18,6 +18,7 @@ MODULES = [
     "vending.chime",
     "vending.controller",
     "vending.flow",
+    "vending.notion_sync",
 ]
 
 

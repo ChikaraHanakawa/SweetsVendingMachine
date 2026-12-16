@@ -9,17 +9,20 @@ import sys
 import threading
 from pathlib import Path
 
+from dotenv import dotenv_values
+from notion_client import Client
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 from vending.chime import ChimeScheduler
-from vending.config import LOG_PATH, Config, load_config
+from vending.config import LOG_PATH, PROJECT_ROOT, Config, load_config
 from vending.controller import Controller
 from vending.dispenser import Dispenser, MockDispenser, SerialDispenser
 from vending.inventory import Inventory
 from vending.members import CsvMemberRepository
 from vending.nfc_reader import NfcWorker
+from vending.notion_sync import NotionMemberRepository, NotionSync, NotionUsageStore
 from vending.sound import Sound
 from vending.usage import CsvUsageStore
 
@@ -53,9 +56,30 @@ def make_dispenser(config: Config) -> Dispenser:
     return MockDispenser(fail=os.environ.get("VENDING_MOCK_FAIL") == "1")
 
 
+def make_notion_sync(config: Config) -> NotionSync:
+    """.env のトークンと表の ID を使って，Notion との同期を用意する．"""
+    env = dotenv_values(PROJECT_ROOT / ".env")
+    keys = ("NOTION_TOKEN", "NOTION_MEMBERS_ID", "NOTION_USAGE_ID")
+    missing = [key for key in keys if not env.get(key)]
+    if missing:
+        sys.exit(f"[Error] .env に {', '.join(missing)} を書いてください")
+    database = PROJECT_ROOT / "database"
+    return NotionSync(
+        Client(auth=env["NOTION_TOKEN"], timeout_ms=15_000),
+        env["NOTION_MEMBERS_ID"],
+        env["NOTION_USAGE_ID"],
+        NotionMemberRepository(database / "member_cache.csv", config.paths.member_csv),
+        NotionUsageStore(
+            config.paths.usage_csv, config.app.day_boundary_hour, database / "usage_pending.csv"
+        ),
+        config.notion.interval_min,
+    )
+
+
 def main() -> None:
     setup_logging()
     logging.getLogger("nfc").setLevel(logging.CRITICAL)  # nfcpy 自身のログは抑え，こちらで出す
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # 通信のたびに出るログを抑える
 
     config = load_config()
     logger.info(
@@ -66,13 +90,22 @@ def main() -> None:
     app = QGuiApplication(sys.argv)
     sound = Sound(config.paths.wav_dir)
 
+    if config.notion.enabled:
+        notion = make_notion_sync(config)
+        members, usage = notion.members, notion.usage
+    else:
+        notion = None
+        members = CsvMemberRepository(config.paths.member_csv)
+        usage = CsvUsageStore(config.paths.usage_csv, config.app.day_boundary_hour)
+
     controller = Controller(
         config,
-        members=CsvMemberRepository(config.paths.member_csv),
-        usage=CsvUsageStore(config.paths.usage_csv, config.app.day_boundary_hour),
+        members=members,
+        usage=usage,
         inventory=Inventory(config.paths.inventory_json, config.lanes),
         dispenser=make_dispenser(config),
         sound=sound,
+        notion=notion,
     )
 
     engine = QQmlApplicationEngine()
@@ -100,8 +133,15 @@ def main() -> None:
     nfc_thread = threading.Thread(target=nfc_worker.run, name="nfc", daemon=True)
     nfc_thread.start()
 
+    # ---- Notion との同期スレッド ----
+    if notion is not None:
+        notion.synced.connect(controller.adminInfoChanged)
+        threading.Thread(target=notion.run, name="notion", daemon=True).start()
+
     def shutdown() -> None:
         logger.info("終了処理を行います")
+        if notion is not None:
+            notion.stop()
         nfc_worker.stop()
         nfc_thread.join(timeout=5)
 

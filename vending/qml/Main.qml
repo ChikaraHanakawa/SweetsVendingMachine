@@ -155,7 +155,9 @@ Window {
         // 管理画面（状態）
         Column {
             visible: st === "ADMIN" && adminTab === "info"
-            anchors.centerIn: parent
+            anchors.left: parent.left
+            anchors.leftMargin: 40
+            anchors.verticalCenter: parent.verticalCenter
             spacing: 4
 
             Repeater {
@@ -169,13 +171,23 @@ Window {
                         font.pixelSize: 22
                     }
                     Text {
-                        width: 440
+                        width: 560
                         text: modelData.value
                         color: "white"
                         font.pixelSize: 22
                     }
                 }
             }
+        }
+
+        Button {
+            visible: st === "ADMIN" && adminTab === "info" && controller.notionEnabled
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: 140; height: 68
+            text: "今すぐ同期"
+            font.pixelSize: 22
+            onClicked: controller.syncNotion()
         }
 
         // 管理画面（ログ）

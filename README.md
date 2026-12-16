@@ -49,14 +49,19 @@ cp config.example.toml config.toml
 | `[app] admin_ids` | 管理者の学籍番号（かざすと管理画面．在庫の調整，音声・カード・状態・ログの確認） |
 | `[serial] enabled` | `true`: Arduino で払い出す / `false`: ダミー |
 | `[chime] time` | 退室チャイムの時刻 |
+| `[notion] enabled` | `true`: メンバーと利用記録を Notion と同期する |
 | `[[lanes]]` | レーンごとの番号・名前・容量 |
+
+Notion と同期するときは，`.env` に `NOTION_TOKEN`・`NOTION_MEMBERS_ID`・`NOTION_USAGE_ID` を書きます（表は `tools/setup_notion.py` で作ります）．
+利用記録は手元の CSV に書いてから Notion に送るので，ネットワークが切れても動きます．
 
 `database/` に置くもの（`wav/` 以外は Git 管理外）:
 
 | ファイル | 内容 |
 |---|---|
-| `member.csv` | メンバー一覧（`学籍番号,氏名`）．手で作る |
+| `member.csv` | メンバー一覧（`学籍番号,氏名`）．手で作る（Notion と同期するときは，初回の同期まで使う） |
 | `wav/*.wav` | 音声（VOICEVOX:ずんだもん）．`tools/make_voices.py` で作る．Git 管理 |
+| `member_cache.csv`・`usage_pending.csv` | Notion から取り込んだメンバー・Notion に未送信の利用記録．自動で作られる |
 | `usage.csv`・`inventory.json`・`vending.log` | 利用記録・在庫・ログ．自動で作られる |
 
 ## 実行・テスト
@@ -81,7 +86,7 @@ systemctl --user enable --now vending.service
 vending/          Raspberry Pi 側のアプリ（uv run vending）
 tests/            テスト（uv run pytest）
 deploy/           自動起動の設定（systemd）
-tools/            音声の生成（make_voices.py）
+tools/            音声の生成（make_voices.py），Notion の表の作成（setup_notion.py）
 docs/diagrams/    構成図（.drawio が元データ，.svg は書き出し）
 hardware/         筐体（3D プリント部品）
 database/         メンバー・記録・ログ（Git 管理外），音声 wav/（Git 管理）
