@@ -48,3 +48,5 @@ database/*.log
 database/usage.csv
 database/inventory.json
 database/*.tmp
+database/member_cache.csv
+database/usage_pending.csv
