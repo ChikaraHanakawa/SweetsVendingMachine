@@ -207,7 +207,7 @@ class Controller(QObject):
             logger.info("%s 中なのでカードを無視します: %s", self._state.value, student_id)
             return
 
-        if student_id in self.config.app.admin_ids:
+        if self._is_admin(student_id):
             logger.info("管理者のカード: %s", student_id)
             self.lanesChanged.emit()
             self._go(State.ADMIN, "カードをかざすと，判定だけを確認できます", self.ADMIN_TIMEOUT_MS)
@@ -323,7 +323,7 @@ class Controller(QObject):
             student_id, datetime.now(), self.members, self.usage, self.inventory, self._lane_ids()
         )
         name = f"（{member.name}）" if member else ""
-        admin = "．管理者のカードです" if student_id in self.config.app.admin_ids else ""
+        admin = "．管理者のカードです" if self._is_admin(student_id) else ""
         self._admin_changed(f"{student_id}{name}: {CHECK_LABELS[result]}{admin}")
 
     def _admin_changed(self, text: str) -> None:
@@ -381,6 +381,11 @@ class Controller(QObject):
         self._go(State.DONE, "どうぞなのだ！", self.MESSAGE_MS)
 
     # ---- 内部 ----
+
+    def _is_admin(self, student_id: str) -> bool:
+        """config.toml の admin_ids か，メンバー表の「管理者」で決める．"""
+        member = self.members.find(student_id)
+        return student_id in self.config.app.admin_ids or (member is not None and member.is_admin)
 
     def _lane_ids(self) -> list[int]:
         return [lane.id for lane in self.config.lanes]

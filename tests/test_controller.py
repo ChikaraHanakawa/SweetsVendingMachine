@@ -260,3 +260,11 @@ def test_usage_is_sent_to_notion_right_after_dispense(app, tmp_path: Path) -> No
     assert c.notion.requests == 0  # まだ受け取っていない
     wait_state(app, c, "DONE")
     assert c.notion.requests == 1
+
+
+def test_member_marked_as_admin_opens_admin(app, tmp_path: Path) -> None:
+    c = make(tmp_path)
+    (tmp_path / "admin.csv").write_text(f"{MEMBER},山田太郎,管理者\n", encoding="utf-8")
+    c.members = CsvMemberRepository(tmp_path / "admin.csv")
+    c.onCardRead(MEMBER)
+    assert c.property("state") == "ADMIN"

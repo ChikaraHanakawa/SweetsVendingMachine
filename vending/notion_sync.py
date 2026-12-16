@@ -16,13 +16,13 @@ from notion_client import Client
 from notion_client.helpers import collect_paginated_api
 from PySide6.QtCore import QObject, Signal
 
-from vending.members import CsvMemberRepository, Member
+from vending.members import ADMIN_MARK, CsvMemberRepository, Member
 from vending.usage import CsvUsageStore, business_date
 
 logger = logging.getLogger(__name__)
 
 # Notion の表の列名（tools/setup_notion.py が作る表と同じ）
-MEMBER_NAME, MEMBER_ID = "氏名", "学籍番号"
+MEMBER_NAME, MEMBER_ID, MEMBER_ADMIN = "氏名", "学籍番号", "管理者"
 USAGE_ID, USAGE_DAY, USAGE_TIME, USAGE_LANE = "学籍番号", "利用日", "時刻", "レーン"
 
 
@@ -53,7 +53,9 @@ class NotionMemberRepository(CsvMemberRepository):
         self._cache = cache
 
     def replace(self, members: dict[str, Member]) -> None:
-        write_rows(self._cache, [[m.student_id, m.name] for m in members.values()])
+        write_rows(self._cache, [
+            [m.student_id, m.name, ADMIN_MARK if m.is_admin else ""] for m in members.values()
+        ])
         self._members = members
 
 
@@ -155,12 +157,15 @@ class NotionSync(QObject):
             if not (student_id.isascii() and student_id.isalnum() and name):
                 logger.warning("Notion のメンバーの行を飛ばしました: %r %r", student_id, name)
                 continue
-            members[student_id] = Member(student_id, name)
+            # 「管理者」の列が無い表では，全員を管理者でないものとして扱う
+            is_admin = page["properties"].get(MEMBER_ADMIN, {}).get("checkbox") is True
+            members[student_id] = Member(student_id, name, is_admin)
         if not members:
             # 表を空にした・列を間違えたときに，全員が使えなくなるのを防ぐ
             raise ValueError("Notion のメンバーが 0 人です．前回の内容を使い続けます")
         self.members.replace(members)
-        logger.info("Notion からメンバーを %d 人取り込みました", len(members))
+        admins = sum(m.is_admin for m in members.values())
+        logger.info("Notion からメンバーを %d 人取り込みました（管理者 %d 人）", len(members), admins)
 
     def _push_usage(self) -> None:
         for row in self.usage.pending():

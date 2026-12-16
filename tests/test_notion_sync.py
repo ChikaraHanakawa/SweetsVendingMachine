@@ -14,6 +14,7 @@ class FakeNotion:
 
     def __init__(self) -> None:
         self.members: list[tuple[str, str]] = [("1234567", "山田太郎")]
+        self.admins: set[str] | None = None  # None: 「管理者」の列が無い表
         self.usage: list[dict] = []
         self.offline = False
         self.lose_reply = False  # 登録はされるが，返事が届かない
@@ -41,9 +42,12 @@ class FakeNotion:
         ]
         return {"results": hits}
 
-    @staticmethod
-    def _member(student_id: str, name: str) -> dict:
+    def _member(self, student_id: str, name: str) -> dict:
+        admin = {} if self.admins is None else {
+            "管理者": {"type": "checkbox", "checkbox": student_id in self.admins}
+        }
         return {"properties": {
+            **admin,
             "学籍番号": {"type": "rich_text", "rich_text": [{"plain_text": student_id}]},
             "氏名": {"type": "title", "title": [{"plain_text": name}]},
         }}
@@ -127,3 +131,23 @@ def test_lost_reply_does_not_duplicate(tmp_path: Path) -> None:
     sync.sync()
     assert len(notion.usage) == 1
     assert sync.usage.pending() == []
+
+
+def test_admin_checkbox(tmp_path: Path) -> None:
+    notion = FakeNotion()
+    notion.members.append(("25S0001", "佐藤次郎"))
+    notion.admins = {"25S0001"}
+    sync = make(tmp_path, notion)
+    sync.sync()
+    assert sync.members.find("25S0001").is_admin
+    assert not sync.members.find("1234567").is_admin
+    # 再起動してオフラインでも，管理者のまま
+    notion.offline = True
+    again = make(tmp_path, notion)
+    assert again.members.find("25S0001").is_admin
+    assert not again.members.find("1234567").is_admin
+    # チェックを外すと，次の同期で管理者でなくなる
+    notion.offline = False
+    notion.admins = set()
+    again.sync()
+    assert not again.members.find("25S0001").is_admin

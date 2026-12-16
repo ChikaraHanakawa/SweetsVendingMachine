@@ -12,11 +12,14 @@ from typing import Protocol
 
 logger = logging.getLogger(__name__)
 
+ADMIN_MARK = "管理者"  # CSV の 3 列目がこれなら管理者
+
 
 @dataclass(frozen=True)
 class Member:
     student_id: str
     name: str
+    is_admin: bool = False  # かざすと管理画面が出る
 
 
 class MemberRepository(Protocol):
@@ -41,7 +44,8 @@ def load_members_csv(path: Path) -> dict[str, Member]:
             # 学籍番号は半角英数字．
             if not (student_id.isascii() and student_id.isalnum()):
                 continue
-            members[student_id] = Member(student_id, name)
+            is_admin = len(row) > 2 and row[2].strip() == ADMIN_MARK
+            members[student_id] = Member(student_id, name, is_admin)
     return members
 
 
