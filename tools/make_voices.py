@@ -44,6 +44,7 @@ def make(name: str) -> None:
     text, style = LINES[name]
     query = json.loads(post("/audio_query", {"text": text, "speaker": style}))
     query["outputSamplingRate"] = 48000   # Pi のスピーカー（48 kHz）に合わせる
+    query["prePhonemeLength"] = 0.6       # 頭の無音（秒）．Pi で音の出だしが欠けるのを防ぐ
     wav = post("/synthesis", {"speaker": style}, json.dumps(query).encode())
     path = OUT_DIR / f"{name}.wav"
     path.write_bytes(wav)
