@@ -370,6 +370,8 @@ class Controller(QObject):
 
         # 成功してから記録する
         self.usage.record(student_id, lane, datetime.now())
+        if self.notion is not None:
+            self.notion.request()  # 定期同期を待たずに，すぐ Notion に送る
         try:
             self.inventory.decrement(lane)
         except OutOfStockError:

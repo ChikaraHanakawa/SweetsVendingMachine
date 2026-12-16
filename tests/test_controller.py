@@ -250,3 +250,13 @@ def test_admin_sync_notion(app, tmp_path: Path) -> None:
     c.syncNotion()
     assert c.notion.requests == 1
     assert c.property("adminInfo")[-1]["value"] == "12:34 に同期．未送信 0 件"
+
+
+def test_usage_is_sent_to_notion_right_after_dispense(app, tmp_path: Path) -> None:
+    c = make(tmp_path)
+    c.notion = FakeNotionSync()
+    c.onCardRead(MEMBER)
+    c.selectLane(1)
+    assert c.notion.requests == 0  # まだ受け取っていない
+    wait_state(app, c, "DONE")
+    assert c.notion.requests == 1
