@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import logging
+import socket
 import threading
 from datetime import datetime
 from enum import Enum
 
 from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, Slot
 
-from vending.config import Config
+from vending.config import LOG_PATH, Config
 from vending.dispenser import DispenseError, Dispenser
 from vending.flow import CheckResult, available_lanes, check_card
 from vending.inventory import Inventory, OutOfStockError
@@ -41,6 +42,8 @@ READ_ERROR_TEXT = {
     "read_failed": "読み取りに失敗したのだ．もう一度かざしてね",
 }
 
+LOG_LINES = 12  # 管理画面の「ログ」に出す行数
+
 # 管理画面でかざしたときに出す判定
 CHECK_LABELS = {
     CheckResult.OK: "受け取れます",
@@ -65,10 +68,21 @@ SOUND_LABELS = {
 ACCEPT_CARD_STATES = (State.IDLE, State.MESSAGE, State.DONE, State.ERROR)
 
 
+def local_ip() -> str:
+    """この機械の IP アドレス（ssh 用）．実際には何も送信しない．"""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+        except OSError:
+            return "ネットワーク未接続"
+
+
 class Controller(QObject):
     stateChanged = Signal()
     messageChanged = Signal()
     lanesChanged = Signal()
+    adminInfoChanged = Signal()
     dispenseFinished = Signal(int, str)  # (レーン, エラー文．成功なら空文字)
 
     # 表示時間（ミリ秒）．テストでは短くする
@@ -96,6 +110,7 @@ class Controller(QObject):
 
         self._state = State.IDLE
         self._message = ""
+        self._nfc_connected = False
         self._student_id: str | None = None  # 認証済みで，まだ受け取っていない人
 
         self._timer = QTimer(self)
@@ -144,6 +159,33 @@ class Controller(QObject):
 
     sounds = Property("QVariantList", _get_sounds, constant=True)
 
+    def _get_admin_info(self) -> list[dict]:
+        """管理画面の「状態」に出す（項目，値）の一覧．"""
+        cfg = self.config
+        serial = f"Arduino ({cfg.serial.port})" if cfg.serial.enabled else "ダミー"
+        chime = cfg.chime.time + ("（平日のみ）" if cfg.chime.weekdays_only else "")
+        rows = [
+            ("PaSoRi", "接続中" if self._nfc_connected else "未接続"),
+            ("払い出し", serial),
+            ("メンバー", f"{self.members.count()} 人"),
+            ("今日の利用", f"{self.usage.count(datetime.now())} 人"),
+            ("退室チャイム", chime),
+            ("開発モード", "ON（本番では OFF にする）" if cfg.app.dev_mode else "OFF"),
+            ("IP アドレス", local_ip()),
+        ]
+        return [{"label": label, "value": value} for label, value in rows]
+
+    adminInfo = Property("QVariantList", _get_admin_info, notify=adminInfoChanged)
+
+    def _get_recent_log(self) -> str:
+        try:
+            lines = LOG_PATH.read_text(encoding="utf-8", errors="replace").splitlines()
+        except FileNotFoundError:
+            return "ログがありません"
+        return "\n".join(lines[-LOG_LINES:])
+
+    recentLog = Property(str, _get_recent_log, notify=adminInfoChanged)
+
     # ---- NFC からの通知 ----
 
     @Slot(str)
@@ -190,6 +232,12 @@ class Controller(QObject):
         self.sound.play("error_student")
         self._go(State.MESSAGE, READ_ERROR_TEXT.get(kind, kind), self.MESSAGE_MS)
 
+    @Slot(bool)
+    def onNfcConnected(self, connected: bool) -> None:
+        if connected != self._nfc_connected:
+            self._nfc_connected = connected
+            self.adminInfoChanged.emit()
+
     # ---- QML から呼ぶ操作 ----
 
     @Slot(int)
@@ -225,6 +273,13 @@ class Controller(QObject):
         count = min(max(self.inventory.get(lane) + delta, 0), capacity)
         self.inventory.refill(lane, count)
         self._admin_changed(f"レーン {lane} の在庫を {count} にしました")
+
+    @Slot()
+    def refreshAdmin(self) -> None:
+        """「状態」「ログ」を最新にする．"""
+        if self._state is State.ADMIN:
+            self._timer.start(self.ADMIN_TIMEOUT_MS)  # 操作したので放置タイマーを延ばす
+            self.adminInfoChanged.emit()
 
     @Slot(str)
     def playSound(self, name: str) -> None:

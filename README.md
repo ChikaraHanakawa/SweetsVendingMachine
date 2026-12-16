@@ -46,7 +46,7 @@ cp config.example.toml config.toml
 | 項目 | 内容 |
 |---|---|
 | `[app] dev_mode` | 画面にダミーの学籍番号の入力欄を出す（開発用） |
-| `[app] admin_ids` | 管理者の学籍番号（かざすと在庫の管理画面） |
+| `[app] admin_ids` | 管理者の学籍番号（かざすと管理画面．在庫の調整，音声・カード・状態・ログの確認） |
 | `[serial] enabled` | `true`: Arduino で払い出す / `false`: ダミー |
 | `[chime] time` | 退室チャイムの時刻 |
 | `[[lanes]]` | レーンごとの番号・名前・容量 |

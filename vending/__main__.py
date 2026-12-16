@@ -14,7 +14,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 from vending.chime import ChimeScheduler
-from vending.config import PROJECT_ROOT, Config, load_config
+from vending.config import LOG_PATH, Config, load_config
 from vending.controller import Controller
 from vending.dispenser import Dispenser, MockDispenser, SerialDispenser
 from vending.inventory import Inventory
@@ -26,7 +26,6 @@ from vending.usage import CsvUsageStore
 logger = logging.getLogger(__name__)
 
 QML_MAIN = Path(__file__).resolve().parent / "qml" / "Main.qml"
-LOG_PATH = PROJECT_ROOT / "database" / "vending.log"
 
 
 def setup_logging() -> None:
@@ -97,6 +96,7 @@ def main() -> None:
     nfc_worker = NfcWorker(config.nfc)
     nfc_worker.cardRead.connect(controller.onCardRead)
     nfc_worker.readError.connect(controller.onReadError)
+    nfc_worker.connectedChanged.connect(controller.onNfcConnected)
     nfc_thread = threading.Thread(target=nfc_worker.run, name="nfc", daemon=True)
     nfc_thread.start()
 

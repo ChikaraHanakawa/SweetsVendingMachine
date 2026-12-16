@@ -152,6 +152,45 @@ Window {
             }
         }
 
+        // 管理画面（状態）
+        Column {
+            visible: st === "ADMIN" && adminTab === "info"
+            anchors.centerIn: parent
+            spacing: 4
+
+            Repeater {
+                model: controller.adminInfo
+
+                Row {
+                    Text {
+                        width: 200
+                        text: modelData.label
+                        color: "#B0BEC5"
+                        font.pixelSize: 22
+                    }
+                    Text {
+                        width: 440
+                        text: modelData.value
+                        color: "white"
+                        font.pixelSize: 22
+                    }
+                }
+            }
+        }
+
+        // 管理画面（ログ）
+        Text {
+            visible: st === "ADMIN" && adminTab === "log"
+            anchors.fill: parent
+            verticalAlignment: Text.AlignVCenter
+            text: controller.recentLog
+            textFormat: Text.PlainText
+            color: "white"
+            font.pixelSize: 14
+            elide: Text.ElideRight
+            clip: true
+        }
+
         // 完了
         AnimatedImage {
             visible: st === "DONE"
@@ -198,7 +237,9 @@ Window {
             Repeater {
                 model: [
                     { key: "stock", label: "在庫" },
-                    { key: "sound", label: "音声" }
+                    { key: "sound", label: "音声" },
+                    { key: "info", label: "状態" },
+                    { key: "log", label: "ログ" }
                 ]
 
                 Button {
@@ -206,7 +247,11 @@ Window {
                     text: modelData.label
                     font.pixelSize: 24
                     highlighted: adminTab === modelData.key
-                    onClicked: adminTab = modelData.key
+                    font.bold: highlighted
+                    onClicked: {
+                        adminTab = modelData.key
+                        controller.refreshAdmin()
+                    }
                 }
             }
         }

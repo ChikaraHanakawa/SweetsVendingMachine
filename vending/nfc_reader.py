@@ -67,6 +67,7 @@ class NfcWorker(QObject):
 
     cardRead = Signal(str)   # 学籍番号
     readError = Signal(str)  # "not_student_card" / "read_failed"
+    connectedChanged = Signal(bool)  # PaSoRi を使えるか
 
     def __init__(self, cfg: NfcConfig) -> None:
         super().__init__()
@@ -82,10 +83,12 @@ class NfcWorker(QObject):
                 # PaSoRi は 1 回だけ開き，開いたまま読み続ける
                 with nfc.ContactlessFrontend(self.cfg.device) as clf:
                     logger.info("PaSoRi に接続しました: %s", clf)
+                    self.connectedChanged.emit(True)
                     self._loop(clf)
             except Exception as e:
                 if self._stop.is_set():
                     break
+                self.connectedChanged.emit(False)
                 logger.warning("PaSoRi を使えません (%s)．%.0f 秒後に再試行します", e, RETRY_SEC)
                 self._stop.wait(RETRY_SEC)
         logger.info("NFC 読み取りを停止しました")

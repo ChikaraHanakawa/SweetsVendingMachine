@@ -33,6 +33,10 @@ class UsageStore(Protocol):
         """払い出し成功後に呼び，利用を記録する．"""
         ...
 
+    def count(self, now: datetime) -> int:
+        """now の利用日に受け取った人数．"""
+        ...
+
 
 class CsvUsageStore:
     """利用記録を CSV に追記する．判定はメモリ上の集合で行う．
@@ -62,6 +66,10 @@ class CsvUsageStore:
             os.fsync(f.fileno())  # 直後に電源が落ちても残るように
         self._used.add((day, student_id))
         logger.info("利用を記録しました: %s (利用日 %s, レーン %d)", student_id, day, lane)
+
+    def count(self, now: datetime) -> int:
+        today = business_date(now, self.boundary_hour)
+        return sum(day == today for day, _ in self._used)
 
     def _load(self) -> None:
         if not self.path.exists():

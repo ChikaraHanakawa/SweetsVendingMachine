@@ -218,3 +218,13 @@ def test_admin_card_check_only(app, tmp_path: Path) -> None:
     assert c.property("state") == "ADMIN"
     assert c.sound.played == []
     assert not c.usage.has_used(MEMBER, datetime.now())
+
+
+def test_admin_info(app, tmp_path: Path) -> None:
+    c = make_admin(tmp_path)
+    c.usage.record(MEMBER, 1, datetime.now())
+    c.onNfcConnected(True)
+    info = {row["label"]: row["value"] for row in c.property("adminInfo")}
+    assert info["PaSoRi"] == "接続中"
+    assert info["メンバー"] == "1 人"
+    assert info["今日の利用"] == "1 人"

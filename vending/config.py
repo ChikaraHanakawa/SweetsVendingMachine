@@ -8,6 +8,7 @@ from pathlib import Path
 
 # リポジトリのルート（vending/ の 1 つ上）．相対パスはここを基準にする．
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+LOG_PATH = PROJECT_ROOT / "database" / "vending.log"
 
 
 @dataclass(frozen=True)

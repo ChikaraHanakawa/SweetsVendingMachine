@@ -24,6 +24,10 @@ class MemberRepository(Protocol):
         """登録されていれば Member，いなければ None を返す．"""
         ...
 
+    def count(self) -> int:
+        """登録されている人数．"""
+        ...
+
 
 def load_members_csv(path: Path) -> dict[str, Member]:
     """メンバー CSV を読む. """
@@ -55,3 +59,6 @@ class CsvMemberRepository:
 
     def find(self, student_id: str) -> Member | None:
         return self._members.get(student_id)
+
+    def count(self) -> int:
+        return len(self._members)
