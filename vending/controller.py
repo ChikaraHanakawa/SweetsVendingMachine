@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 class State(Enum):
     IDLE = "IDLE"              # カード待ち
+    CHOOSE = "CHOOSE"          # 管理者が，お菓子か管理画面かを選ぶ
     SELECT = "SELECT"          # レーン選択
     DISPENSING = "DISPENSING"  # 払い出し中
     DONE = "DONE"              # 完了
@@ -209,10 +210,23 @@ class Controller(QObject):
 
         if self._is_admin(student_id):
             logger.info("管理者のカード: %s", student_id)
-            self.lanesChanged.emit()
-            self._go(State.ADMIN, "カードをかざすと，判定だけを確認できます", self.ADMIN_TIMEOUT_MS)
+            member = self.members.find(student_id)
+            if member is None:  # メンバーではないので，お菓子は受け取れない
+                self._open_admin()
+            else:
+                self._student_id = student_id
+                self._go(State.CHOOSE, f"{member.name} さん", self.SELECT_TIMEOUT_MS)
             return
 
+        self._start_user(student_id)
+
+    def _open_admin(self) -> None:
+        self._student_id = None
+        self.lanesChanged.emit()
+        self._go(State.ADMIN, "カードをかざすと，判定だけを確認できます", self.ADMIN_TIMEOUT_MS)
+
+    def _start_user(self, student_id: str) -> None:
+        """受け取れるかを判定し，受け取れるならレーンの選択に進む．"""
         result, member = check_card(
             student_id, datetime.now(), self.members, self.usage, self.inventory, self._lane_ids()
         )
@@ -260,8 +274,20 @@ class Controller(QObject):
         self._start_dispense(lane)
 
     @Slot()
+    def chooseAdmin(self) -> None:
+        """管理者が「管理画面を開く」を選んだ．"""
+        if self._state is State.CHOOSE:
+            self._open_admin()
+
+    @Slot()
+    def chooseUser(self) -> None:
+        """管理者が「お菓子を受け取る」を選んだ．以降はほかの利用者と同じ．"""
+        if self._state is State.CHOOSE:
+            self._start_user(self._student_id)
+
+    @Slot()
     def cancel(self) -> None:
-        if self._state is State.SELECT:
+        if self._state in (State.SELECT, State.CHOOSE):
             logger.info("選択をやめました")
             self._back_to_idle()
 

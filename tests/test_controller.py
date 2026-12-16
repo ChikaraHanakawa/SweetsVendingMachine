@@ -262,9 +262,46 @@ def test_usage_is_sent_to_notion_right_after_dispense(app, tmp_path: Path) -> No
     assert c.notion.requests == 1
 
 
-def test_member_marked_as_admin_opens_admin(app, tmp_path: Path) -> None:
+def make_member_admin(tmp_path: Path) -> Controller:
+    """MEMBER が，メンバーでもあり管理者でもある．"""
     c = make(tmp_path)
     (tmp_path / "admin.csv").write_text(f"{MEMBER},山田太郎,管理者\n", encoding="utf-8")
     c.members = CsvMemberRepository(tmp_path / "admin.csv")
+    return c
+
+
+def test_member_admin_chooses_admin(app, tmp_path: Path) -> None:
+    c = make_member_admin(tmp_path)
     c.onCardRead(MEMBER)
+    assert c.property("state") == "CHOOSE"
+    c.chooseAdmin()
     assert c.property("state") == "ADMIN"
+
+
+def test_member_admin_chooses_user(app, tmp_path: Path) -> None:
+    c = make_member_admin(tmp_path)
+    c.onCardRead(MEMBER)
+    c.chooseUser()
+    assert c.property("state") == "SELECT"
+    c.selectLane(1)
+    wait_state(app, c, "DONE")
+    assert c.usage.has_used(MEMBER, datetime.now())
+    # 2 回目はお菓子を受け取れないが，管理画面は開ける
+    c.onCardRead(MEMBER)
+    c.chooseUser()
+    assert c.property("state") == "MESSAGE"
+    c.onCardRead(MEMBER)
+    c.chooseAdmin()
+    assert c.property("state") == "ADMIN"
+
+
+def test_choose_cancel_and_timeout(app, tmp_path: Path) -> None:
+    c = make_member_admin(tmp_path)
+    c.onCardRead(MEMBER)
+    c.cancel()
+    assert c.property("state") == "IDLE"
+    c.chooseAdmin()  # 選択画面でなければ何もしない
+    c.chooseUser()
+    assert c.property("state") == "IDLE"
+    c.onCardRead(MEMBER)
+    wait_state(app, c, "IDLE")

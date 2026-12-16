@@ -21,6 +21,7 @@ Window {
         anchors.topMargin: 32
         anchors.horizontalCenter: parent.horizontalCenter
         text: st === "IDLE" ? "学生証をかざしてください"
+            : st === "CHOOSE" ? "どちらを使いますか？"
             : st === "SELECT" ? "お菓子を選んでね"
             : st === "DISPENSING" ? "準備中…"
             : st === "ADMIN" ? "管理モード"
@@ -52,6 +53,27 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.margins: 24
+
+        // 管理者: お菓子か管理画面かを選ぶ
+        Row {
+            visible: st === "CHOOSE"
+            anchors.centerIn: parent
+            spacing: 40
+
+            BigButton {
+                width: 360; height: 160
+                text: "お菓子を受け取る"
+                fontSize: 32
+                onClicked: controller.chooseUser()
+            }
+            BigButton {
+                width: 360; height: 160
+                text: "管理画面を開く"
+                fontSize: 32
+                baseColor: "#607D8B"
+                onClicked: controller.chooseAdmin()
+            }
+        }
 
         // レーン選択
         Row {
@@ -226,7 +248,7 @@ Window {
 
         // 選択をやめる
         BigButton {
-            visible: st === "SELECT"
+            visible: st === "SELECT" || st === "CHOOSE"
             anchors.right: parent.right
             text: "やめる"
             baseColor: "#607D8B"
