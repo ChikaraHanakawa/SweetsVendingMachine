@@ -186,3 +186,20 @@ def test_admin_actions_ignored_outside_admin(app, tmp_path: Path) -> None:
     c.inventory.refill(1, 0)
     c.refillLane(1)
     assert c.inventory.get(1) == 0
+
+
+def test_admin_play_sound(app, tmp_path: Path) -> None:
+    c = make_admin(tmp_path)
+    c.playSound("dispensed")      # 管理画面でなければ鳴らない
+    assert c.sound.played == []
+    c.onCardRead(ADMIN)
+    c.playSound("dispensed")
+    c.playSound("unknown")        # 一覧に無い名前は無視する
+    assert c.sound.played == ["dispensed"]
+    assert c.property("state") == "ADMIN"
+
+
+def test_all_sounds_exist(app, tmp_path: Path) -> None:
+    sounds = make(tmp_path).property("sounds")
+    assert len(sounds) == 8
+    assert all(s["exists"] for s in sounds)

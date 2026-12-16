@@ -41,6 +41,18 @@ READ_ERROR_TEXT = {
     "read_failed": "読み取りに失敗したのだ．もう一度かざしてね",
 }
 
+# 管理画面の「音声」に並べる（音声ファイル名，鳴る場面）
+SOUND_LABELS = {
+    "reg_student": "認証 OK",
+    "not_reg_student": "未登録",
+    "error_student": "読み取りエラー",
+    "already_used": "利用済み",
+    "sold_out": "売り切れ",
+    "dispensed": "払い出し完了",
+    "dispense_error": "払い出し失敗",
+    "good_children": "退室チャイム",
+}
+
 # カードを受け付ける状態（案内を表示している間も，次の人がかざせる）
 ACCEPT_CARD_STATES = (State.IDLE, State.MESSAGE, State.DONE, State.ERROR)
 
@@ -114,6 +126,15 @@ class Controller(QObject):
         return self.config.app.dev_mode
 
     devMode = Property(bool, _get_dev_mode, constant=True)
+
+    def _get_sounds(self) -> list[dict]:
+        wav_dir = self.config.paths.wav_dir
+        return [
+            {"name": name, "label": label, "exists": (wav_dir / f"{name}.wav").exists()}
+            for name, label in SOUND_LABELS.items()
+        ]
+
+    sounds = Property("QVariantList", _get_sounds, constant=True)
 
     # ---- NFC からの通知 ----
 
@@ -190,6 +211,13 @@ class Controller(QObject):
         count = min(max(self.inventory.get(lane) + delta, 0), capacity)
         self.inventory.refill(lane, count)
         self._admin_changed(f"レーン {lane} の在庫を {count} にしました")
+
+    @Slot(str)
+    def playSound(self, name: str) -> None:
+        """音声を試しに鳴らす．"""
+        if self._state is State.ADMIN and name in SOUND_LABELS:
+            self.sound.play(name)
+            self._admin_changed(f"再生: {SOUND_LABELS[name]}（{name}.wav）")
 
     @Slot()
     def closeAdmin(self) -> None:

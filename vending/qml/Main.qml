@@ -11,6 +11,8 @@ Window {
     title: "SweetsVendingMachine"
 
     readonly property string st: controller.state
+    property string adminTab: "stock"  // 管理画面で開いているタブ
+    onStChanged: if (st !== "ADMIN") adminTab = "stock"
 
     // ---- 見出し ----
     Text {
@@ -39,7 +41,7 @@ Window {
         wrapMode: Text.Wrap
         text: controller.message
         color: st === "ERROR" ? "#EF9A9A" : "#FFE082"
-        font.pixelSize: st === "SELECT" ? 28 : 40
+        font.pixelSize: st === "SELECT" || st === "ADMIN" ? 28 : 40
         font.bold: true
     }
 
@@ -82,7 +84,7 @@ Window {
 
         // 管理画面（在庫の調整）
         Column {
-            visible: st === "ADMIN"
+            visible: st === "ADMIN" && adminTab === "stock"
             anchors.centerIn: parent
             spacing: 12
 
@@ -130,6 +132,26 @@ Window {
             }
         }
 
+        // 管理画面（音声の確認）
+        Grid {
+            visible: st === "ADMIN" && adminTab === "sound"
+            anchors.centerIn: parent
+            columns: 2
+            spacing: 12
+
+            Repeater {
+                model: controller.sounds
+
+                Button {
+                    width: 360; height: 56
+                    enabled: modelData.exists
+                    text: modelData.label + (modelData.exists ? "" : "（ファイルなし）")
+                    font.pixelSize: 24
+                    onClicked: controller.playSound(modelData.name)
+                }
+            }
+        }
+
         // 完了
         AnimatedImage {
             visible: st === "DONE"
@@ -160,13 +182,33 @@ Window {
             onClicked: controller.cancel()
         }
 
-        // 管理画面: アプリ終了 / 閉じる
+        // 管理画面: アプリ終了 / タブ / 閉じる
         BigButton {
             visible: st === "ADMIN"
             anchors.left: parent.left
             text: "アプリ終了"
             baseColor: "#C0392B"
             onClicked: controller.quitApp()
+        }
+        Row {
+            visible: st === "ADMIN"
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 8
+
+            Repeater {
+                model: [
+                    { key: "stock", label: "在庫" },
+                    { key: "sound", label: "音声" }
+                ]
+
+                Button {
+                    width: 120; height: 68
+                    text: modelData.label
+                    font.pixelSize: 24
+                    highlighted: adminTab === modelData.key
+                    onClicked: adminTab = modelData.key
+                }
+            }
         }
         BigButton {
             visible: st === "ADMIN"
