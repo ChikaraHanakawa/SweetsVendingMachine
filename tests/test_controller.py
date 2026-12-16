@@ -203,3 +203,18 @@ def test_all_sounds_exist(app, tmp_path: Path) -> None:
     sounds = make(tmp_path).property("sounds")
     assert len(sounds) == 8
     assert all(s["exists"] for s in sounds)
+
+
+def test_admin_card_check_only(app, tmp_path: Path) -> None:
+    c = make_admin(tmp_path)
+    c.onCardRead(ADMIN)
+    c.onCardRead(MEMBER)
+    assert c.property("message") == f"{MEMBER}（山田太郎）: 受け取れます"
+    c.onCardRead("7654321")
+    assert c.property("message") == "7654321: 未登録です"
+    c.onReadError("read_failed")
+    assert c.property("message").startswith("読み取りエラー")
+    # 画面は管理画面のまま．音も記録も無し
+    assert c.property("state") == "ADMIN"
+    assert c.sound.played == []
+    assert not c.usage.has_used(MEMBER, datetime.now())

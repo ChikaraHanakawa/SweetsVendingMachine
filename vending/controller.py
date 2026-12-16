@@ -41,6 +41,14 @@ READ_ERROR_TEXT = {
     "read_failed": "読み取りに失敗したのだ．もう一度かざしてね",
 }
 
+# 管理画面でかざしたときに出す判定
+CHECK_LABELS = {
+    CheckResult.OK: "受け取れます",
+    CheckResult.NOT_MEMBER: "未登録です",
+    CheckResult.ALREADY_USED: "今日は受け取り済みです",
+    CheckResult.SOLD_OUT: "全レーン売り切れです",
+}
+
 # 管理画面の「音声」に並べる（音声ファイル名，鳴る場面）
 SOUND_LABELS = {
     "reg_student": "認証 OK",
@@ -140,6 +148,9 @@ class Controller(QObject):
 
     @Slot(str)
     def onCardRead(self, student_id: str) -> None:
+        if self._state is State.ADMIN:
+            self._admin_check_card(student_id)
+            return
         if self._state not in ACCEPT_CARD_STATES:
             logger.info("%s 中なのでカードを無視します: %s", self._state.value, student_id)
             return
@@ -147,7 +158,7 @@ class Controller(QObject):
         if student_id in self.config.app.admin_ids:
             logger.info("管理者のカード: %s", student_id)
             self.lanesChanged.emit()
-            self._go(State.ADMIN, "在庫を調整できます", self.ADMIN_TIMEOUT_MS)
+            self._go(State.ADMIN, "カードをかざすと，判定だけを確認できます", self.ADMIN_TIMEOUT_MS)
             return
 
         result, member = check_card(
@@ -171,6 +182,9 @@ class Controller(QObject):
 
     @Slot(str)
     def onReadError(self, kind: str) -> None:
+        if self._state is State.ADMIN:
+            self._admin_changed(f"読み取りエラー: {READ_ERROR_TEXT.get(kind, kind)}")
+            return
         if self._state not in ACCEPT_CARD_STATES:
             return
         self.sound.play("error_student")
@@ -230,6 +244,15 @@ class Controller(QObject):
         if self._state is State.ADMIN:
             logger.info("管理画面からアプリを終了します")
             QCoreApplication.quit()
+
+    def _admin_check_card(self, student_id: str) -> None:
+        """判定の結果だけを表示する．払い出しも記録もしない．"""
+        result, member = check_card(
+            student_id, datetime.now(), self.members, self.usage, self.inventory, self._lane_ids()
+        )
+        name = f"（{member.name}）" if member else ""
+        admin = "．管理者のカードです" if student_id in self.config.app.admin_ids else ""
+        self._admin_changed(f"{student_id}{name}: {CHECK_LABELS[result]}{admin}")
 
     def _admin_changed(self, text: str) -> None:
         logger.info("管理: %s", text)
