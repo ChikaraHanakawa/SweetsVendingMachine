@@ -14,6 +14,17 @@ Window {
     property string adminTab: "stock"  // 管理画面で開いているタブ
     onStChanged: if (st !== "ADMIN") adminTab = "stock"
 
+    // ---- ロゴ ----
+    Image {
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.margins: 24
+        width: 96
+        source: "assets/logo.png"
+        fillMode: Image.PreserveAspectFit
+        mipmap: true
+    }
+
     // ---- 見出し ----
     Text {
         id: header
@@ -53,6 +64,12 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.margins: 24
+
+        // 待機中: カードのかざし方
+        CardReader {
+            visible: st === "IDLE"
+            anchors.centerIn: parent
+        }
 
         // 管理者: お菓子か管理画面かを選ぶ
         Row {
