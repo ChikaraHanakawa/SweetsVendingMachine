@@ -39,7 +39,6 @@ Thumbs.db
 # DataBase
 # =====================
 database/member.csv
-database/wav/**
 
 # 実機設定・秘密情報
 config.toml

@@ -53,12 +53,12 @@ cp config.example.toml config.toml
 | `[chime] time` | 退室チャイムの時刻 |
 | `[[lanes]]` | レーンごとの番号・名前・容量 |
 
-`database/`（Git 管理外）に置くもの:
+`database/` に置くもの（`wav/` 以外は Git 管理外）:
 
 | ファイル | 内容 |
 |---|---|
 | `member.csv` | メンバー一覧（`学籍番号,氏名`）．手で作る |
-| `wav/*.wav` | 音声（非圧縮 PCM の WAV）．無くても動く |
+| `wav/*.wav` | 音声（VOICEVOX:ずんだもん）．`tools/make_voices.py` で作る．Git 管理 |
 | `usage.csv`・`inventory.json`・`vending.log` | 利用記録・在庫・ログ．自動で作られる |
 
 ## 実行・テスト
@@ -83,8 +83,13 @@ systemctl --user enable --now vending.service
 vending/          Raspberry Pi 側のアプリ（uv run vending）
 tests/            テスト（uv run pytest）
 deploy/           自動起動の設定（systemd）
+tools/            音声の生成（make_voices.py）
 docs/diagrams/    構成図（.drawio が元データ，.svg は書き出し）
 hardware/         筐体（3D プリント部品）
-database/         Git 管理外（メンバー・音声・記録・ログ）
+database/         メンバー・記録・ログ（Git 管理外），音声 wav/（Git 管理）
 src/ include/ CMakeLists.txt   旧 C++ 版（削除予定）
 ```
+
+## クレジット
+
+音声: VOICEVOX:ずんだもん
