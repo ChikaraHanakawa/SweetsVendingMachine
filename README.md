@@ -87,7 +87,6 @@ tools/            音声の生成（make_voices.py）
 docs/diagrams/    構成図（.drawio が元データ，.svg は書き出し）
 hardware/         筐体（3D プリント部品）
 database/         メンバー・記録・ログ（Git 管理外），音声 wav/（Git 管理）
-src/ include/ CMakeLists.txt   旧 C++ 版（削除予定）
 ```
 
 ## クレジット
