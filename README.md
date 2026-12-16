@@ -17,7 +17,7 @@ C++で動作予定．学生証の読み取りにはPasoriを持ちます．
 6. 払い出しにあわせて効果音を再生し，利用記録を更新する（毎日0時にリセット）
 7. 21:30に退室を促すチャイムを再生する
 
-![システム構成図](assets/SweetsVendingMachine-SystemConfigurationDiagram.png)
+![システム構成図](assets/SystemConfigurationDiagram.png)
 
 ## 筐体（ハードウェア）
 
