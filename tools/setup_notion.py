@@ -13,6 +13,7 @@ import sys
 from dotenv import dotenv_values
 from notion_client import Client
 from notion_client.helpers import collect_paginated_api
+from setup_notion_views import add_views
 
 from vending.config import PROJECT_ROOT
 from vending.notion_sync import (
@@ -72,7 +73,7 @@ def main() -> None:
         sys.exit("このページにはもう表があります．空のページの URL を指定してください")
 
     client.blocks.children.append(parent, children=[block("bulleted_list_item", t) for t in INTRO])
-    ids = []
+    ids = {}
     for key, heading, title, properties in TABLES:
         client.blocks.children.append(parent, children=[block("heading_2", heading)])
         db = client.databases.create(
@@ -81,8 +82,11 @@ def main() -> None:
             is_inline=True,
             initial_data_source={"properties": properties},
         )
-        ids.append(f"{key}={db['data_sources'][0]['id']}")
-    print("表を作りました．次の 2 行を .env に書いてください:", *ids, sep="\n")
+        ids[key] = db["data_sources"][0]["id"]
+    print("表を作りました．次の 2 行を .env に書いてください:")
+    for key, value in ids.items():
+        print(f"{key}={value}")
+    add_views(token, ids["NOTION_USAGE_ID"])
 
 
 if __name__ == "__main__":
