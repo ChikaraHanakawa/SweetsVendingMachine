@@ -40,3 +40,8 @@ Thumbs.db
 # =====================
 database/member.csv
 database/wav/**
+
+# =====================
+# Hardware
+# =====================
+hardware/lid_parts.csv

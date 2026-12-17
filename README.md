@@ -25,7 +25,7 @@ C++で動作予定．学生証の読み取りにはPasoriを持ちます．
 - TTモータ（DCギヤモータ）
 - Pasori (RC-S380)
 - Raspberry Pi5 (8GB)
-- Urduino Uno
+- Urduino Uno minima
 
 ## 依存関係
 
