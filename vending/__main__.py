@@ -135,6 +135,7 @@ def main() -> None:
     # ---- Notion との同期スレッド ----
     if notion is not None:
         notion.synced.connect(controller.adminInfoChanged)
+        notion.synced.connect(controller.onSynced)
         threading.Thread(target=notion.run, name="notion", daemon=True).start()
 
     def shutdown() -> None:

@@ -232,3 +232,14 @@ def test_old_cards_file_is_readable(tmp_path: Path) -> None:
     (tmp_path / "cache.csv").write_text(f"{YAMADA},山田太郎,\n", encoding="utf-8")
     (tmp_path / "cards.csv").write_text(f"1234567,{YAMADA}\n", encoding="utf-8")  # 日時の列が無い
     assert make(tmp_path, FakeNotion()).members.find("1234567").name == "山田太郎"
+
+
+def test_cancelled_usage_is_not_sent(tmp_path: Path) -> None:
+    notion = FakeNotion()
+    notion.offline = True
+    sync = make(tmp_path, notion)
+    sync.usage.record("1234567", 1, NOW)
+    sync.usage.record("7654321", 2, NOW)
+    sync.usage.cancel("1234567", NOW)
+    assert [row[2] for row in sync.usage.pending()] == ["7654321"]
+    assert not sync.usage.has_used("1234567", NOW)

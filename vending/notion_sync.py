@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import csv
 import logging
-import os
 import threading
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,7 +17,7 @@ from notion_client.helpers import collect_paginated_api
 from PySide6.QtCore import QObject, Signal
 
 from vending.members import ADMIN_MARK, Member
-from vending.usage import CsvUsageStore, business_date
+from vending.usage import CsvUsageStore, business_date, write_rows
 
 logger = logging.getLogger(__name__)
 
@@ -31,17 +30,6 @@ OLD_MEMBER_ID = "学籍番号"  # 以前の表にあった列．残っていれ�
 def plain_text(prop: dict) -> str:
     """タイトル列・テキスト列の中身を文字列にする．"""
     return "".join(part["plain_text"] for part in prop[prop["type"]]).strip()
-
-
-def write_rows(path: Path, rows: list[list[str]]) -> None:
-    """一時ファイルに書いてから置き換える（書き込み中に電源が落ちても壊れない）．"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8", newline="") as f:
-        csv.writer(f).writerows(rows)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
 
 
 def read_rows(path: Path) -> list[list[str]]:
@@ -96,10 +84,13 @@ class NotionMemberRepository:
     def count(self) -> int:
         return len(self._people)
 
-    def without_card(self) -> list[tuple[str, str]]:
-        """カードが未登録の人（行の ID，氏名）．"""
+    def without_card(self, admins: bool = True) -> list[tuple[str, str]]:
+        """カードが未登録の人（行の ID，氏名）．admins=False なら管理者を除く．"""
         registered = {card.page_id for card in self._cards.values()}
-        return [(page_id, p.name) for page_id, p in self._people.items() if page_id not in registered]
+        return [
+            (page_id, p.name) for page_id, p in self._people.items()
+            if page_id not in registered and (admins or not p.is_admin)
+        ]
 
     def registered(self) -> list[tuple[str, str, str]]:
         """カードを登録した人（学籍番号，氏名，登録した日時）．新しい順．"""
@@ -160,6 +151,13 @@ class NotionUsageStore(CsvUsageStore):
         with self._lock:
             row = [day, now.astimezone().isoformat(timespec="seconds"), student_id, str(lane)]
             write_rows(self._pending, [*self._read(), row])
+
+    def cancel(self, student_id: str, now: datetime) -> None:
+        """まだ送っていなければ，送らないようにする（送った分は Notion に残る）．"""
+        super().cancel(student_id, now)
+        day = business_date(now, self.boundary_hour).isoformat()
+        with self._lock:
+            write_rows(self._pending, [r for r in self._read() if r[0] != day or r[2] != student_id])
 
     def pending(self) -> list[list[str]]:
         """未送信の記録（利用日，時刻，学籍番号，レーン）．"""

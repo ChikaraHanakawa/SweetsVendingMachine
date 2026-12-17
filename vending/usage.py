@@ -37,6 +37,25 @@ class UsageStore(Protocol):
         """now の利用日に受け取った人数．"""
         ...
 
+    def today(self, now: datetime) -> list[tuple[str, str, int]]:
+        """now の利用日の記録（時刻 HH:MM，学籍番号，レーン）．新しい順．"""
+        ...
+
+    def cancel(self, student_id: str, now: datetime) -> None:
+        """now の利用日の記録を消す（その人はもう一度受け取れる）．"""
+        ...
+
+
+def write_rows(path: Path, rows: list[list[str]]) -> None:
+    """一時ファイルに書いてから置き換える（書き込み中に電源が落ちても壊れない）．"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        csv.writer(f).writerows(rows)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
 
 class CsvUsageStore:
     """利用記録を CSV に追記する．判定はメモリ上の集合で行う．
@@ -47,7 +66,7 @@ class CsvUsageStore:
     def __init__(self, path: Path, boundary_hour: int) -> None:
         self.path = path
         self.boundary_hour = boundary_hour
-        self._used: set[tuple[date, str]] = set()  # (利用日, 学籍番号)
+        self._used: dict[tuple[date, str], tuple[str, int]] = {}  # (利用日, 学籍番号) → (時刻, レーン)
         self._load()
 
     def has_used(self, student_id: str, now: datetime) -> bool:
@@ -64,12 +83,26 @@ class CsvUsageStore:
             writer.writerow([day.isoformat(), now.isoformat(timespec="seconds"), student_id, lane])
             f.flush()
             os.fsync(f.fileno())  # 直後に電源が落ちても残るように
-        self._used.add((day, student_id))
+        self._used[(day, student_id)] = (now.strftime("%H:%M"), lane)
         logger.info("利用を記録しました: %s (利用日 %s, レーン %d)", student_id, day, lane)
 
     def count(self, now: datetime) -> int:
         today = business_date(now, self.boundary_hour)
         return sum(day == today for day, _ in self._used)
+
+    def today(self, now: datetime) -> list[tuple[str, str, int]]:
+        today = business_date(now, self.boundary_hour)
+        rows = [(at, student_id, lane) for (day, student_id), (at, lane) in self._used.items() if day == today]
+        return sorted(rows, reverse=True)
+
+    def cancel(self, student_id: str, now: datetime) -> None:
+        day = business_date(now, self.boundary_hour)
+        if self._used.pop((day, student_id), None) is None:
+            return
+        with open(self.path, encoding="utf-8", newline="") as f:
+            rows = list(csv.reader(f))
+        write_rows(self.path, [r for r in rows if r[:1] != [day.isoformat()] or r[2:3] != [student_id]])
+        logger.info("利用の記録を取り消しました: %s (利用日 %s)", student_id, day)
 
     def _load(self) -> None:
         if not self.path.exists():
@@ -78,7 +111,8 @@ class CsvUsageStore:
             for row in csv.DictReader(f):
                 try:
                     day = date.fromisoformat(row["business_date"])
-                    self._used.add((day, row["student_id"]))
+                    at = datetime.fromisoformat(row["timestamp"]).strftime("%H:%M")
+                    self._used[(day, row["student_id"])] = (at, int(row["lane"]))
                 except (KeyError, TypeError, ValueError):
                     logger.warning("利用記録の壊れた行を飛ばしました: %s", row)
         logger.info("利用記録を %d 件読み込みました: %s", len(self._used), self.path)

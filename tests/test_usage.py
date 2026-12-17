@@ -46,3 +46,21 @@ def test_csv_has_one_header(tmp_path: Path) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
     assert lines[0] == "business_date,timestamp,student_id,lane"
     assert len(lines) == 3
+
+
+def test_today_and_cancel(tmp_path: Path) -> None:
+    path = tmp_path / "usage.csv"
+    store = CsvUsageStore(path, 0)
+    store.record("1234567", lane=1, now=datetime(2026, 12, 10, 12, 0))  # 前の日
+    store.record("1234567", lane=2, now=datetime(2026, 12, 11, 12, 5))
+    store.record("7654321", lane=1, now=datetime(2026, 12, 11, 15, 30))
+    now = datetime(2026, 12, 11, 18, 0)
+    assert store.today(now) == [("15:30", "7654321", 1), ("12:05", "1234567", 2)]
+    store.cancel("1234567", now)
+    store.cancel("0000000", now)  # 記録の無い人は何もしない
+    assert store.today(now) == [("15:30", "7654321", 1)]
+    assert not store.has_used("1234567", now)
+    # 再起動しても取り消したまま．前の日の記録は残る
+    again = CsvUsageStore(path, 0)
+    assert again.today(now) == [("15:30", "7654321", 1)]
+    assert again.has_used("1234567", datetime(2026, 12, 10, 18, 0))

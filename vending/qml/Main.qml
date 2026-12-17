@@ -13,9 +13,12 @@ Window {
     readonly property string st: controller.state
     property string adminTab: "stock"  // 管理画面で開いているタブ
     property bool showRegistered: false  // 管理画面の「カード」で，登録済みの人を見ている
-    property string cancelling: ""       // 「取り消す」を 1 回押した登録（もう 1 回押すと取り消す）
+    property string cancelling: ""       // 「取り消す」を 1 回押した行（もう 1 回押すと取り消す）
     onShowRegisteredChanged: cancelling = ""
-    onAdminTabChanged: showRegistered = false
+    onAdminTabChanged: {
+        showRegistered = false
+        cancelling = ""
+    }
     onStChanged: if (st !== "ADMIN") adminTab = "stock"
 
     // 待機画面に出す日時と利用人数（待機中だけ 1 秒ごとに更新する）
@@ -73,7 +76,7 @@ Window {
         anchors.horizontalCenter: parent.horizontalCenter
         text: st === "IDLE" ? "学生証をかざしてください"
             : st === "CHOOSE" ? "どちらを使いますか？"
-            : st === "REGISTER" ? "はじめての方ですね"
+            : st === "CHECKING" || st === "REGISTER" ? "はじめての方ですね"
             : st === "SELECT" ? "お菓子を選んでね"
             : st === "DISPENSING" ? "準備中…"
             : st === "ADMIN" ? "管理モード"
@@ -92,9 +95,14 @@ Window {
         width: parent.width * 0.9
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
-        text: controller.message
-        color: st === "ERROR" ? "#EF9A9A" : "#FFE082"
-        font.pixelSize: st === "SELECT" || st === "ADMIN" || st === "REGISTER" ? 28 : 40
+        // 待機中は，カードリーダーの状態と決まりごとを出す
+        readonly property bool noReader: st === "IDLE" && !controller.nfcConnected
+        text: noReader ? "カードリーダーがつながっていないのだ．管理者に知らせてね"
+            : st === "IDLE" ? "お菓子は 1 人 1 日 1 個までなのだ"
+            : controller.message
+        color: st === "ERROR" || noReader ? "#EF9A9A" : st === "IDLE" ? "#B0BEC5" : "#FFE082"
+        font.pixelSize: st === "IDLE" ? 22
+            : st === "SELECT" || st === "ADMIN" || st === "REGISTER" ? 28 : 40
         font.bold: true
     }
 
@@ -110,7 +118,7 @@ Window {
         CardReader {
             visible: st === "IDLE"
             anchors.centerIn: parent
-            anchors.verticalCenterOffset: -28  // 下の枠に重ならないように
+            anchors.verticalCenterOffset: -4  // 上の案内文と下の枠に重ならないように
         }
 
         // 管理者: お菓子か管理画面かを選ぶ
@@ -152,9 +160,9 @@ Window {
             }
         }
 
-        // 払い出し中
+        // 払い出し中・初めてのカードの確認中
         AnimatedImage {
-            visible: st === "DISPENSING"
+            visible: st === "DISPENSING" || st === "CHECKING"
             playing: visible
             anchors.centerIn: parent
             width: 240
@@ -353,6 +361,54 @@ Window {
             }
         }
 
+        // 管理画面（今日の利用．新しい順）
+        Text {
+            visible: st === "ADMIN" && adminTab === "usage" && controller.todayUsage.length === 0
+            anchors.centerIn: parent
+            text: "今日はまだ誰も受け取っていません"
+            color: "#B0BEC5"
+            font.pixelSize: 24
+        }
+        ListView {
+            visible: st === "ADMIN" && adminTab === "usage"
+            anchors.fill: parent
+            anchors.leftMargin: 40
+            clip: true
+            spacing: 6
+            model: controller.todayUsage
+
+            delegate: Row {
+                spacing: 12
+
+                Repeater {
+                    model: [[100, modelData.at], [260, modelData.name], [220, modelData.lane]]
+
+                    Text {
+                        width: modelData[0]
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData[1]
+                        color: "white"
+                        font.pixelSize: 22
+                        elide: Text.ElideRight
+                    }
+                }
+                Button {
+                    width: 190; height: 50
+                    text: cancelling === modelData.id ? "本当に取り消す" : "取り消す"
+                    font.pixelSize: 20
+                    font.bold: cancelling === modelData.id
+                    onClicked: {
+                        if (cancelling === modelData.id) {
+                            cancelling = ""
+                            controller.cancelUsage(modelData.id)
+                        } else {
+                            cancelling = modelData.id
+                        }
+                    }
+                }
+            }
+        }
+
         // 管理画面（状態）
         Column {
             visible: st === "ADMIN" && adminTab === "info"
@@ -489,6 +545,7 @@ Window {
             Repeater {
                 model: [
                     { key: "stock", label: "在庫" },
+                    { key: "usage", label: "利用" },
                     ...(controller.notionEnabled ? [{ key: "card", label: "カード" }] : []),
                     { key: "sound", label: "音声" },
                     { key: "info", label: "状態" },
@@ -496,7 +553,7 @@ Window {
                 ]
 
                 Button {
-                    width: 100; height: 68
+                    width: 84; height: 68  // 6 個並べても，左右のボタンに重ならない幅
                     text: modelData.label
                     font.pixelSize: 24
                     highlighted: adminTab === modelData.key

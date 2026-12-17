@@ -368,8 +368,10 @@ def test_old_config_with_dev_mode(tmp_path: Path) -> None:
 def test_first_card_registers_itself(app, tmp_path: Path) -> None:
     c = make_notion_admin(tmp_path)
     c.onCardRead("26S0001")
+    assert c.property("state") == "CHECKING"  # 名前を書いたばかりでも出るように，同期を待つ
+    assert c.notion.requests == 1
+    c.onSynced()
     assert c.property("state") == "REGISTER"
-    assert c.notion.requests == 1  # 名前を書いたばかりでも出るように，同期する
     assert [p["name"] for p in c.property("withoutCard")] == ["新人"]  # 登録済みの人は選べない
     c.confirmRegister()            # 選ぶ前は何も起きない
     c.selectPerson("p-1")
@@ -392,10 +394,12 @@ def test_register_cancel_and_timeout(app, tmp_path: Path) -> None:
     c = make_notion_admin(tmp_path)
     c.REGISTER_TIMEOUT_MS = 100
     c.onCardRead("26S0001")
+    c.onSynced()
     c.selectPerson("p-2")
     c.cancel()
     assert c.property("state") == "IDLE"
     c.onCardRead("26S0001")
+    c.onSynced()
     assert c.property("registerFor") == ""
     wait_state(app, c, "IDLE")
     assert c.members.find("26S0001") is None
@@ -405,8 +409,92 @@ def test_unknown_card_when_everyone_is_registered(app, tmp_path: Path) -> None:
     c = make_notion_admin(tmp_path)
     c.members.register("26S0001", "p-2", datetime.now())
     c.onCardRead("26S0002")
+    c.onSynced()
     assert c.property("state") == "MESSAGE"
     assert c.sound.played == ["not_reg_student"]
+
+
+def test_unknown_card_waits_for_sync_until_timeout(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
+    c.CHECK_TIMEOUT_MS = 100
+    c.onCardRead("26S0001")
+    c.onSynced()  # CHECKING のとき以外は何もしない
+    c.cancel()
+    c.onCardRead("26S0001")
+    assert c.property("state") == "CHECKING"
+    c.onCardRead("26S0002")  # 確認中はほかのカードを無視する
+    wait_state(app, c, "REGISTER")  # 同期が終わらなくても，手元のメンバーで続ける
+
+
+def test_new_name_appears_after_sync(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
+    c.members.register("26S0001", "p-2", datetime.now())
+    c.onCardRead("26S0002")
+    # 確認している間に，Notion に書いたばかりの人が取り込まれた
+    c.members.replace({**{"p-1": Person("山田太郎", False), "p-2": Person("新人", False)},
+                       "p-3": Person("新人2", False)})
+    c.onSynced()
+    assert c.property("state") == "REGISTER"
+    assert [p["name"] for p in c.property("withoutCard")] == ["新人2"]
+
+
+def test_admins_cannot_be_chosen_by_themselves(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
+    c.members.replace({**{"p-1": Person("山田太郎", False), "p-2": Person("新人", False)},
+                       "p-9": Person("先生", True)})
+    c.onCardRead("26S0001")
+    c.onSynced()
+    assert [p["name"] for p in c.property("withoutCard")] == ["新人"]
+    c.selectPerson("p-9")  # 画面に無い人は選べない
+    assert c.property("registerFor") == ""
+    c.cancel()
+    c.onCardRead(ADMIN)  # 管理画面では管理者も並び，代わりに登録できる
+    assert [p["name"] for p in c.property("withoutCard")] == ["新人", "先生"]
+    c.selectPerson("p-9")
+    c.onCardRead("26S0009")
+    assert c.members.find("26S0009").is_admin
+
+
+def test_only_admin_left_is_not_member(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
+    c.members.replace({"p-1": Person("山田太郎", False), "p-9": Person("先生", True)})
+    c.onCardRead("26S0001")
+    c.onSynced()
+    assert c.property("state") == "MESSAGE"
+
+
+def test_admin_without_card_is_told(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
+    c.onCardRead(ADMIN)
+    assert "未登録" in c.property("message")
+    c = make_admin(tmp_path)  # Notion を使わないときは，いつもの案内
+    c.onCardRead(ADMIN)
+    assert "未登録" not in c.property("message")
+
+
+def test_admin_cancels_today_usage(app, tmp_path: Path) -> None:
+    c = make_admin(tmp_path)
+    c.usage.record(MEMBER, 2, datetime.now())
+    c.usage.record("7654321", 1, datetime.now())
+    c.cancelUsage(MEMBER)  # 管理画面でなければ何もしない
+    assert c.usage.has_used(MEMBER, datetime.now())
+    c.onCardRead(ADMIN)
+    rows = {r["id"]: (r["name"], r["lane"]) for r in c.property("todayUsage")}
+    assert rows == {MEMBER: ("山田太郎", "2. L2"), "7654321": ("未登録（7654321）", "1. L1")}
+    c.cancelUsage(MEMBER)
+    assert not c.usage.has_used(MEMBER, datetime.now())
+    assert [r["id"] for r in c.property("todayUsage")] == ["7654321"]
+    assert "山田太郎" in c.property("message")
+    c.closeAdmin()
+    c.onCardRead(MEMBER)  # もう一度受け取れる
+    assert c.property("state") == "SELECT"
+
+
+def test_nfc_connected(app, tmp_path: Path) -> None:
+    c = make(tmp_path)
+    assert c.property("nfcConnected") is False
+    c.onNfcConnected(True)
+    assert c.property("nfcConnected") is True
 
 
 def test_admin_cancels_registration(app, tmp_path: Path) -> None:

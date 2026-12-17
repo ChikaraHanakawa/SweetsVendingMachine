@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 class State(Enum):
     IDLE = "IDLE"              # カード待ち
     CHOOSE = "CHOOSE"          # 管理者が，お菓子か管理画面かを選ぶ
+    CHECKING = "CHECKING"      # 初めてのカード．Notion と同期して，名前の一覧を最新にする
     REGISTER = "REGISTER"      # 初めてのカード．自分の名前を選んで登録する
     SELECT = "SELECT"          # レーン選択
     DISPENSING = "DISPENSING"  # 払い出し中
@@ -93,6 +94,7 @@ class Controller(QObject):
     ERROR_MS = 6000
     SELECT_TIMEOUT_MS = 30000
     REGISTER_TIMEOUT_MS = 60000
+    CHECK_TIMEOUT_MS = 8000  # 同期がこれより長くかかったら，手元のメンバーで続ける
     ADMIN_TIMEOUT_MS = 120000
 
     def __init__(
@@ -122,7 +124,7 @@ class Controller(QObject):
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self._back_to_idle)
+        self._timer.timeout.connect(self._on_timeout)
         # 払い出しスレッドからの完了通知は，この Signal でメインスレッドに戻す
         self.dispenseFinished.connect(self._on_dispense_finished)
 
@@ -168,7 +170,7 @@ class Controller(QObject):
         chime = cfg.chime.time + ("（平日のみ）" if cfg.chime.weekdays_only else "")
         members = f"{self.members.count()} 人"
         if self.notion is not None:
-            members += f"（カード未登録 {len(self.members.without_card())} 人）"
+            members += f"（カード未登録 {len(self._without_card())} 人）"
         rows = [
             ("PaSoRi", "接続中" if self._nfc_connected else "未接続"),
             ("払い出し", serial),
@@ -192,7 +194,7 @@ class Controller(QObject):
         """カードが未登録の人（管理画面の「カード」と，初めてのカードの登録画面に並べる）．"""
         if self.notion is None:
             return []
-        return [{"id": page_id, "name": name} for page_id, name in self.members.without_card()]
+        return [{"id": page_id, "name": name} for page_id, name in self._without_card().items()]
 
     withoutCard = Property("QVariantList", _get_without_card, notify=adminInfoChanged)
 
@@ -206,6 +208,23 @@ class Controller(QObject):
         ]
 
     registeredCards = Property("QVariantList", _get_registered_cards, notify=adminInfoChanged)
+
+    def _get_today_usage(self) -> list[dict]:
+        """管理画面の「利用」に並べる，今日受け取った人．新しい順．"""
+        lane_names = {lane.id: f"{lane.id}. {lane.name}" for lane in self.config.lanes}
+        rows = []
+        for at, student_id, lane in self.usage.today(datetime.now()):
+            member = self.members.find(student_id)
+            name = member.name if member else f"未登録（{student_id}）"
+            rows.append({"id": student_id, "name": name, "at": at, "lane": lane_names.get(lane, str(lane))})
+        return rows
+
+    todayUsage = Property("QVariantList", _get_today_usage, notify=adminInfoChanged)
+
+    def _get_nfc_connected(self) -> bool:
+        return self._nfc_connected
+
+    nfcConnected = Property(bool, _get_nfc_connected, notify=adminInfoChanged)
 
     def _get_register_for(self) -> str:
         return self._register_for
@@ -239,7 +258,9 @@ class Controller(QObject):
             logger.info("管理者のカード: %s", student_id)
             member = self.members.find(student_id)
             if member is None:  # メンバーではないので，お菓子は受け取れない
-                self._open_admin()
+                self._open_admin(
+                    "この学生証は未登録です（「カード」で自分の名前に登録できます）" if self.notion is not None else ""
+                )
             else:
                 self._student_id = student_id
                 self._go(State.CHOOSE, f"{member.name} さん", self.SELECT_TIMEOUT_MS)
@@ -247,11 +268,11 @@ class Controller(QObject):
 
         self._start_user(student_id)
 
-    def _open_admin(self) -> None:
+    def _open_admin(self, text: str = "") -> None:
         self._student_id = None
         self._register_for = ""
         self.lanesChanged.emit()
-        self._go(State.ADMIN, "カードをかざすと，判定だけを確認できます", self.ADMIN_TIMEOUT_MS)
+        self._go(State.ADMIN, text or "カードをかざすと，判定だけを確認できます", self.ADMIN_TIMEOUT_MS)
 
     def _start_user(self, student_id: str) -> None:
         """受け取れるかを判定し，受け取れるならレーンの選択に進む．"""
@@ -260,11 +281,11 @@ class Controller(QObject):
         )
         logger.info("判定: %s → %s", student_id, result.name)
         if result is CheckResult.NOT_MEMBER and self.notion is not None:
-            self.notion.request()  # 名前を書いたばかりの人も，すぐ一覧に出るように
-            if self.members.without_card():
-                self._student_id = student_id
-                self._start_register()
-                return
+            # 名前を書いたばかりの人も一覧に出るように，同期が終わるのを待つ（onSynced）
+            self._student_id = student_id
+            self.notion.request()
+            self._go(State.CHECKING, "名前の一覧を確認しているのだ…", self.CHECK_TIMEOUT_MS)
+            return
         if result is not CheckResult.OK:
             text, sound = CHECK_FEEDBACK[result]
             self.sound.play(sound)
@@ -279,6 +300,22 @@ class Controller(QObject):
         else:
             self.lanesChanged.emit()  # 最新の在庫で選択画面を出す
             self._go(State.SELECT, f"{member.name} さん，どれにする？", self.SELECT_TIMEOUT_MS)
+
+    @Slot()
+    def onSynced(self) -> None:
+        """Notion との同期が終わった（失敗も含む）．"""
+        if self._state is State.CHECKING:
+            self._finish_check()
+
+    def _finish_check(self) -> None:
+        """名前を選べる人がいれば登録へ．いなければ未登録と伝える．"""
+        if self._without_card():
+            self._start_register()
+            return
+        self._student_id = None
+        text, sound = CHECK_FEEDBACK[CheckResult.NOT_MEMBER]
+        self.sound.play(sound)
+        self._go(State.MESSAGE, text, self.MESSAGE_MS)
 
     def _start_register(self) -> None:
         """初めてのカード．カードが未登録の人の中から，自分の名前を選んでもらう．"""
@@ -336,7 +373,7 @@ class Controller(QObject):
         if self._state is not State.REGISTER or not self._register_for:
             return
         student_id, page_id = self._student_id, self._register_for
-        name = dict(self.members.without_card()).get(page_id)
+        name = self._without_card().get(page_id)
         if name is None:  # 選んだ後に，Notion から消えた
             self._start_register()
             return
@@ -396,7 +433,7 @@ class Controller(QObject):
     @Slot(str)
     def selectPerson(self, page_id: str) -> None:
         """カードを登録する人を選ぶ．管理画面では，次にかざしたカードがその人のものになる．"""
-        name = dict(self.members.without_card()).get(page_id) if self.notion is not None else None
+        name = self._without_card().get(page_id) if self.notion is not None else None
         if not name:
             return
         if self._state is State.ADMIN:
@@ -413,6 +450,16 @@ class Controller(QObject):
         if self._state is State.ADMIN and self.notion is not None and member is not None:
             self.members.unregister(student_id)
             self._admin_changed(f"{member.name} さんの登録（{student_id}）を取り消しました")
+
+    @Slot(str)
+    def cancelUsage(self, student_id: str) -> None:
+        """管理画面で，今日の受け取りを取り消す（その人はもう一度受け取れる．在庫は戻さない）．"""
+        if self._state is not State.ADMIN:
+            return
+        member = self.members.find(student_id)
+        self.usage.cancel(student_id, datetime.now())
+        note = "．Notion に送った記録は Notion で消してください" if self.notion is not None else ""
+        self._admin_changed(f"{member.name if member else student_id} さんの今日の受け取りを取り消しました{note}")
 
     @Slot(str)
     def playSound(self, name: str) -> None:
@@ -448,7 +495,7 @@ class Controller(QObject):
         if owner is not None:
             self._admin_changed(f"{owner.name} さんで登録済みのカードです", self._register_for)
             return
-        name = dict(self.members.without_card()).get(self._register_for)
+        name = self._without_card().get(self._register_for)
         if name is None:  # 選んだ後に，Notion から消えた
             self._admin_changed("選んだ人がメンバー表にいません")
             return
@@ -512,6 +559,14 @@ class Controller(QObject):
         member = self.members.find(student_id)
         return student_id in self.config.app.admin_ids or (member is not None and member.is_admin)
 
+    def _without_card(self) -> dict[str, str]:
+        """カードが未登録の人（行の ID → 氏名）．
+
+        本人が名前を選ぶ画面には管理者を出さない（誰でも管理者の名前を選べてしまうため）．
+        管理者のカードは，管理画面の「カード」で登録する．
+        """
+        return dict(self.members.without_card(admins=self._state is State.ADMIN))
+
     def _lane_ids(self) -> list[int]:
         return [lane.id for lane in self.config.lanes]
 
@@ -525,6 +580,12 @@ class Controller(QObject):
         if timeout_ms is not None:
             self._timer.start(timeout_ms)
         logger.info("状態: %s %s", state.value, message.replace("\n", " "))
+
+    def _on_timeout(self) -> None:
+        if self._state is State.CHECKING:  # 同期が終わらなかった．手元のメンバーで続ける
+            self._finish_check()
+        else:
+            self._back_to_idle()
 
     def _back_to_idle(self) -> None:
         self._student_id = None
