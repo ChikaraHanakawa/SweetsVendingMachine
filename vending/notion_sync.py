@@ -24,7 +24,6 @@ logger = logging.getLogger(__name__)
 # Notion の表の列名（tools/setup_notion.py が作る表と同じ）
 MEMBER_NAME, MEMBER_ADMIN = "氏名", "管理者"
 USAGE_NAME, USAGE_DAY, USAGE_TIME, USAGE_LANE = "氏名", "利用日", "時刻", "レーン"
-OLD_MEMBER_ID = "学籍番号"  # 以前の表にあった列．残っていれば手元に引き継ぐ（列は消してよい）
 
 
 def plain_text(prop: dict) -> str:
@@ -52,7 +51,7 @@ class Card:
     """登録された学生証．"""
 
     page_id: str        # Notion の行の ID
-    registered_at: str  # 登録した日時（Notion の表から引き継いだ分は空）
+    registered_at: str  # 登録した日時（以前 Notion の表から引き継いだ分は空）
 
 
 class NotionMemberRepository:
@@ -64,11 +63,8 @@ class NotionMemberRepository:
     def __init__(self, cache: Path, cards: Path) -> None:
         self._cache = cache
         self._cards_path = cards
-        self._lock = threading.Lock()  # 登録（画面側）と引き継ぎ（別スレッド）が同時に触るため
-        # 行の ID には必ず "-" が入る（学籍番号で保存していた以前の形式の行は読み飛ばす）
         self._people = {
-            row[0]: Person(row[1], row[2] == ADMIN_MARK)
-            for row in read_rows(cache) if len(row) == 3 and "-" in row[0]
+            row[0]: Person(row[1], row[2] == ADMIN_MARK) for row in read_rows(cache) if len(row) == 3
         }
         # 日時の列が無い以前の形式も読む
         self._cards = {
@@ -102,32 +98,18 @@ class NotionMemberRepository:
 
     def register(self, student_id: str, page_id: str, now: datetime) -> None:
         """学生証を，Notion のメンバーに結び付ける．"""
-        with self._lock:
-            card = Card(page_id, now.isoformat(sep=" ", timespec="minutes"))
-            self._save_cards({**self._cards, student_id: card})
+        card = Card(page_id, now.isoformat(sep=" ", timespec="minutes"))
+        self._save_cards({**self._cards, student_id: card})
 
     def unregister(self, student_id: str) -> None:
         """登録を取り消す．その人は「カードが未登録」に戻る．"""
-        with self._lock:
-            self._save_cards({k: card for k, card in self._cards.items() if k != student_id})
+        self._save_cards({k: card for k, card in self._cards.items() if k != student_id})
 
     def replace(self, people: dict[str, Person]) -> None:
         write_rows(self._cache, [
             [page_id, p.name, ADMIN_MARK if p.is_admin else ""] for page_id, p in people.items()
         ])
         self._people = people
-
-    def import_cards(self, cards: dict[str, str]) -> None:
-        """Notion の「学籍番号」列に残っている番号を，手元に引き継ぐ（登録済みのものは変えない）．"""
-        with self._lock:
-            registered = {card.page_id for card in self._cards.values()}
-            new = {
-                student_id: Card(page_id, "") for student_id, page_id in cards.items()
-                if self.find(student_id) is None and page_id not in registered
-            }
-            if new:
-                self._save_cards({**self._cards, **new})
-                logger.info("学籍番号を %d 人分，Notion から手元に引き継ぎました", len(new))
 
     def _save_cards(self, cards: dict[str, Card]) -> None:
         write_rows(self._cards_path, [[k, c.page_id, c.registered_at] for k, c in cards.items()])
@@ -230,7 +212,6 @@ class NotionSync(QObject):
     def _pull_members(self) -> None:
         pages = collect_paginated_api(self.client.data_sources.query, data_source_id=self.members_id)
         people: dict[str, Person] = {}
-        old_ids: dict[str, str] = {}
         for page in pages:
             props = page["properties"]
             name = plain_text(props[MEMBER_NAME])
@@ -239,14 +220,10 @@ class NotionSync(QObject):
                 continue
             # 「管理者」の列が無い表では，全員を管理者でないものとして扱う
             people[page["id"]] = Person(name, props.get(MEMBER_ADMIN, {}).get("checkbox") is True)
-            student_id = plain_text(props[OLD_MEMBER_ID]) if OLD_MEMBER_ID in props else ""
-            if student_id.isascii() and student_id.isalnum():
-                old_ids[student_id] = page["id"]
         if not people:
             # 表を空にした・列を間違えたときに，全員が使えなくなるのを防ぐ
             raise ValueError("Notion のメンバーが 0 人です．前回の内容を使い続けます")
         self.members.replace(people)
-        self.members.import_cards(old_ids)
         admins = sum(p.is_admin for p in people.values())
         logger.info(
             "Notion からメンバーを %d 人取り込みました（管理者 %d 人，カード未登録 %d 人）",

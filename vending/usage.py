@@ -1,6 +1,6 @@
 """利用記録（一人一日一個の判定）．
 
-今は CSV に記録する．Notion は後で
+CSV に記録し，判定もこの記録で行う（Notion へは notion_sync.py が送る）．
 """
 from __future__ import annotations
 

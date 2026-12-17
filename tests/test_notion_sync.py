@@ -14,8 +14,7 @@ class FakeNotion:
     """notion_client.Client のうち，使うメソッドだけを持つ．"""
 
     def __init__(self) -> None:
-        self.members: list[tuple[str, str]] = [("1234567", "山田太郎")]
-        self.has_id_column = True  # 以前の表にあった「学籍番号」の列
+        self.members: list[tuple[str, str]] = [("1234567", "山田太郎")]  # （行の ID の後ろ，氏名）
         self.admins: set[str] | None = None  # None: 「管理者」の列が無い表
         self.usage: list[dict] = []
         self.offline = False
@@ -44,14 +43,12 @@ class FakeNotion:
         ]
         return {"results": [{"properties": p} for p in hits]}
 
-    def _member(self, student_id: str, name: str) -> dict:
+    def _member(self, key: str, name: str) -> dict:
         admin = {} if self.admins is None else {
-            "管理者": {"type": "checkbox", "checkbox": student_id in self.admins}
+            "管理者": {"type": "checkbox", "checkbox": key in self.admins}
         }
-        old_id = {"学籍番号": {"type": "rich_text", "rich_text": [{"plain_text": student_id}]}}
-        return {"id": f"p-{student_id}", "properties": {
+        return {"id": f"p-{key}", "properties": {
             **admin,
-            **(old_id if self.has_id_column else {}),
             "氏名": {"type": "title", "title": [{"plain_text": name}]},
         }}
 
@@ -69,12 +66,18 @@ def make(tmp_path: Path, notion: FakeNotion) -> NotionSync:
     return NotionSync(notion, "M", "U", members, usage, interval_min=5)
 
 
+def register(sync: NotionSync, *student_ids: str) -> None:
+    """学籍番号と同じ名前の行（p-学籍番号）に，カードを登録する．"""
+    for student_id in student_ids:
+        sync.members.register(student_id, f"p-{student_id}", NOW)
+
+
 def test_members_are_replaced_and_cached(tmp_path: Path) -> None:
     notion = FakeNotion()
     notion.members.append(("25S0001", "佐藤次郎"))
-    (tmp_path / "cache.csv").write_text("7654321,鈴木花子,\n", encoding="utf-8")  # 以前の形式
     sync = make(tmp_path, notion)
     assert sync.members.count() == 0
+    register(sync, "25S0001")
     sync.sync()
     assert sync.members.count() == 2
     assert "1234567" not in (tmp_path / "cache.csv").read_text(encoding="utf-8").replace(YAMADA, "")
@@ -89,6 +92,7 @@ def test_members_are_replaced_and_cached(tmp_path: Path) -> None:
 def test_empty_notion_keeps_members(tmp_path: Path) -> None:
     notion = FakeNotion()
     sync = make(tmp_path, notion)
+    register(sync, "1234567")
     sync.sync()
     notion.members = [("7654321", "")]
     sync.sync()
@@ -98,6 +102,7 @@ def test_empty_notion_keeps_members(tmp_path: Path) -> None:
 def test_usage_is_sent_once(tmp_path: Path) -> None:
     notion = FakeNotion()
     sync = make(tmp_path, notion)
+    register(sync, "1234567")
     sync.usage.record("1234567", 2, NOW)
     sync.sync()
     sync.sync()
@@ -143,6 +148,7 @@ def test_admin_checkbox(tmp_path: Path) -> None:
     notion.members.append(("25S0001", "佐藤次郎"))
     notion.admins = {"25S0001"}
     sync = make(tmp_path, notion)
+    register(sync, "1234567", "25S0001")
     sync.sync()
     assert sync.members.find("25S0001").is_admin
     assert not sync.members.find("1234567").is_admin
@@ -158,34 +164,12 @@ def test_admin_checkbox(tmp_path: Path) -> None:
     assert not again.members.find("25S0001").is_admin
 
 
-def test_cards_survive_removing_id_column(tmp_path: Path) -> None:
-    notion = FakeNotion()
-    make(tmp_path, notion).sync()  # 列が残っている間に，番号を引き継ぐ
-    notion.has_id_column = False
-    notion.members.append(("new", "新人"))
-    again = make(tmp_path, notion)
-    again.sync()
-    assert again.members.find("1234567") == Member("1234567", "山田太郎")
-    assert again.members.without_card() == [("p-new", "新人")]
-    again.members.register("26S0001", "p-new", NOW)
-    assert make(tmp_path, notion).members.find("26S0001").name == "新人"  # 再起動しても残る
-
-
-def test_import_does_not_overwrite_registered_card(tmp_path: Path) -> None:
-    notion = FakeNotion()
-    sync = make(tmp_path, notion)
-    sync.members.register("25S9999", YAMADA, NOW)
-    sync.sync()
-    assert sync.members.find("25S9999").name == "山田太郎"
-    assert sync.members.find("1234567") is None
-
-
 def test_deleted_member_can_register_again(tmp_path: Path) -> None:
     """間違えて登録したら，Notion の行を消して作り直すと，同じカードを登録し直せる．"""
     notion = FakeNotion()
     sync = make(tmp_path, notion)
+    register(sync, "1234567")
     sync.sync()
-    notion.has_id_column = False
     notion.members = [("again", "山田太郎")]
     sync.sync()
     assert sync.members.find("1234567") is None
@@ -197,6 +181,7 @@ def test_same_name_on_same_day(tmp_path: Path) -> None:
     notion = FakeNotion()
     notion.members.append(("25S0001", "山田太郎"))
     sync = make(tmp_path, notion)
+    register(sync, "1234567", "25S0001")
     sync.usage.record("1234567", 1, NOW)
     sync.usage.record("25S0001", 1, NOW + timedelta(minutes=5))
     sync.sync()
@@ -214,15 +199,14 @@ def test_unknown_member_id_is_not_sent(tmp_path: Path) -> None:
 
 def test_registered_list_and_unregister(tmp_path: Path) -> None:
     notion = FakeNotion()
-    make(tmp_path, notion).sync()
-    notion.has_id_column = False
     notion.members.append(("new", "新人"))
     sync = make(tmp_path, notion)
     sync.sync()
+    sync.members.register("1234567", YAMADA, NOW - timedelta(days=1))
     sync.members.register("26S0001", "p-new", NOW)
     again = make(tmp_path, notion)  # 再起動しても，登録した日時が残る
     assert again.members.registered() == [
-        ("26S0001", "新人", "2026-12-16 15:00"), ("1234567", "山田太郎", "")
+        ("26S0001", "新人", "2026-12-16 15:00"), ("1234567", "山田太郎", "2026-12-15 15:00")
     ]
     again.members.unregister("26S0001")
     assert make(tmp_path, notion).members.without_card() == [("p-new", "新人")]

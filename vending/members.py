@@ -1,6 +1,6 @@
 """学籍番号からメンバーを探す．
 
-今は CSV（`学籍番号,氏名`）から読む．Notion は後で
+Notion と同期しないときは，CSV（`学籍番号,氏名[,管理者]`）から読む（同期するときは notion_sync.py）．
 """
 from __future__ import annotations
 

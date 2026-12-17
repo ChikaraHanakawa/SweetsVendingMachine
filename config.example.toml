@@ -1,7 +1,7 @@
 [app]
 fullscreen = true
 day_boundary_hour = 0
-admin_ids = []            # 管理者の学籍番号（例: ["1234567"]）．かざすと在庫の管理画面が出る
+admin_ids = []            # 管理者の学籍番号（例: ["1234567"]）．かざすと管理画面が出る
 
 [paths]
 member_csv = "database/member.csv"
@@ -29,7 +29,7 @@ interval_min = 5           # 同期の間隔（分）
 
 [[lanes]]                  # レーン数だけ並べる
 id = 1
-name = "べビスタ"
+name = "ベビスタ"
 capacity = 5
 
 [[lanes]]                  
@@ -39,7 +39,7 @@ capacity = 5
 
 [[lanes]]                  
 id = 3
-name = "べビスタ"
+name = "ベビスタ"
 capacity = 5
 
 [[lanes]]                  
