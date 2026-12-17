@@ -9,7 +9,7 @@ Raspberry Pi 側は Python（GUI は PySide6 + QML），モータの制御は Ar
 
 ### 全体構成
 
-![全体構成](docs/diagrams/system.svg)
+![全体構成](assets/SystemConfigurationDiagram.png)
 
 ### ソフトウェア構成（`vending/`）
 
@@ -45,7 +45,6 @@ cp config.example.toml config.toml
 
 | 項目 | 内容 |
 |---|---|
-| `[app] dev_mode` | 画面にダミーの学籍番号の入力欄を出す（開発用） |
 | `[app] admin_ids` | 管理者の学籍番号．Notion と同期するときは，メンバー表の「管理者」にチェックした人も管理者になる（かざすと管理画面．在庫の調整，音声・カード・状態・ログの確認．メンバーでもある人は，お菓子を受け取るか管理画面を開くかを選ぶ） |
 | `[serial] enabled` | `true`: Arduino で払い出す / `false`: ダミー |
 | `[chime] time` | 退室チャイムの時刻 |
@@ -87,7 +86,8 @@ vending/          Raspberry Pi 側のアプリ（uv run vending）
 tests/            テスト（uv run pytest）
 deploy/           自動起動の設定（systemd）
 tools/            音声の生成（make_voices.py），Notion の表の作成（setup_notion.py）
-docs/diagrams/    構成図（.drawio が元データ，.svg は書き出し）
+assets/           全体構成の図
+docs/diagrams/    ソフトウェア構成・状態遷移の図（.drawio が元データ，.svg は書き出し）
 hardware/         筐体（3D プリント部品）
 database/         メンバー・記録・ログ（Git 管理外），音声 wav/（Git 管理）
 ```
