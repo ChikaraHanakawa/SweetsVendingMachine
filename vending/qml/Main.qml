@@ -225,19 +225,31 @@ Window {
         Grid {
             visible: st === "ADMIN" && adminTab === "sound"
             anchors.centerIn: parent
-            columns: 2
+            columns: 3
             spacing: 12
 
             Repeater {
                 model: controller.sounds
 
                 Button {
-                    width: 360; height: 56
+                    width: 300; height: 56
                     enabled: modelData.exists
                     text: modelData.label + (modelData.exists ? "" : "（ファイルなし）")
                     font.pixelSize: 24
                     onClicked: controller.playSound(modelData.name)
                 }
+            }
+            Button {
+                width: 300; height: 56
+                text: "チャイム（今日の曲）"
+                font.pixelSize: 24
+                onClicked: controller.playChime()
+            }
+            Button {
+                width: 300; height: 56
+                text: "止める"
+                font.pixelSize: 24
+                onClicked: controller.stopSound()
             }
         }
 

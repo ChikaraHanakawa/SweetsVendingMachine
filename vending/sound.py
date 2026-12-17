@@ -16,6 +16,7 @@ class Sound:
     def __init__(self, wav_dir: Path) -> None:
         self.wav_dir = wav_dir
         self._effects: dict[str, QSoundEffect] = {}
+        self._song: QSoundEffect | None = None  # 退室チャイムの曲（再生中に消えないよう持っておく）
 
     def play(self, name: str) -> None:
         """ファイルが無ければ警告だけ出して続行する．"""
@@ -29,3 +30,16 @@ class Sound:
             effect.setSource(QUrl.fromLocalFile(str(path)))
             self._effects[name] = effect  # 2 回目からは読み込み済みのものを使う
         effect.play()
+
+    def play_file(self, path: Path) -> None:
+        """wav_dir の外の wav（退室チャイムの曲）を鳴らす．"""
+        self.stop()
+        self._song = QSoundEffect()
+        self._song.setSource(QUrl.fromLocalFile(str(path)))
+        self._song.play()
+
+    def stop(self) -> None:
+        """鳴っている音を止める．"""
+        for effect in [*self._effects.values(), self._song]:
+            if effect is not None:
+                effect.stop()

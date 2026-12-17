@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QCoreApplication
 
+from vending.chime import ChimeScheduler
 from vending.config import PROJECT_ROOT, LaneConfig, load_config
 from vending.controller import Controller
 from vending.dispenser import MockDispenser
@@ -26,6 +27,12 @@ class FakeSound:
 
     def play(self, name: str) -> None:
         self.played.append(name)
+
+    def play_file(self, path: Path) -> None:
+        self.played.append(path.name)
+
+    def stop(self) -> None:
+        self.played.append("stop")
 
 
 @pytest.fixture(scope="module")
@@ -506,3 +513,16 @@ def test_admin_cancels_registration(app, tmp_path: Path) -> None:
     c.unregisterCard(MEMBER)
     assert c.members.find(MEMBER) is None
     assert c.property("registeredCards") == []
+
+
+def test_admin_plays_and_stops_chime(app, tmp_path: Path) -> None:
+    c = make_admin(tmp_path)
+    c.chime = ChimeScheduler(c.config.chime, c.sound)
+    c.playChime()  # 管理画面でなければ何もしない
+    c.stopSound()
+    assert c.sound.played == []
+    c.onCardRead(ADMIN)
+    c.playChime()
+    assert "ずんだもんの声" in c.property("message")
+    c.stopSound()
+    assert c.sound.played == ["good_children", "stop"]

@@ -30,6 +30,7 @@ Raspberry Pi 側は Python（GUI は PySide6 + QML），モータの制御は Ar
 ```bash
 pip install uv
 uv sync
+sudo apt install ffmpeg   # 退室チャイムの曲を wav にする
 
 # USB の権限（PaSoRi・Arduino）．反映には再ログインが必要
 echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="06c1", MODE="0666", GROUP="plugdev"' \
@@ -47,11 +48,12 @@ cp config.example.toml config.toml
 |---|---|
 | `[app] admin_ids` | 管理者の学籍番号．Notion と同期するときは，メンバー表の「管理者」にチェックした人も管理者になる（かざすと管理画面．在庫の調整，今日の受け取りの取り消し，カードの登録，音声・状態・ログの確認．メンバーでもある人は，お菓子を受け取るか管理画面を開くかを選ぶ） |
 | `[serial] enabled` | `true`: Arduino で払い出す / `false`: ダミー |
-| `[chime] time` | 退室チャイムの時刻 |
+| `[chime] time` | 退室チャイムの時刻．Notion の「退室チャイムの曲」で「使う」にした曲から，日替わりで 1 曲の最初の 60 秒を流す（曲が無ければずんだもんの声） |
 | `[notion] enabled` | `true`: メンバーと利用記録を Notion と同期する |
 | `[[lanes]]` | レーンごとの番号・名前・容量 |
 
-Notion と同期するときは，`.env` に `NOTION_TOKEN`・`NOTION_MEMBERS_ID`・`NOTION_USAGE_ID` を書きます（表は `tools/setup_notion.py` で作ります）．
+Notion と同期するときは，`.env` に `NOTION_TOKEN`・`NOTION_MEMBERS_ID`・`NOTION_USAGE_ID`（退室チャイムの曲も使うなら `NOTION_CHIME_ID`）を書きます（表は `tools/setup_notion.py` で作ります）．
+退室チャイムの曲は，Notion に貼った YouTube の URL から [yt-dlp](https://github.com/yt-dlp/yt-dlp) で前もって取得します（研究室内で流すためのもの）．
 学籍番号は Notion に置きません．Notion の「自販機メンバー」に氏名を書くと，本人が初めて学生証をかざしたときに，自分の名前を選んで登録できます（管理画面の「カード」で，確認・取り消し・代わりの登録ができます）．「管理者」にチェックした人は自分では選べないので，管理画面の「カード」で登録します．
 利用記録は手元の CSV に書いてから Notion に送るので，ネットワークが切れても動きます．
 
@@ -64,6 +66,7 @@ Notion と同期するときは，`.env` に `NOTION_TOKEN`・`NOTION_MEMBERS_ID
 | `wav/*.wav` | 音声（VOICEVOX:ずんだもん）．`tools/make_voices.py` で作る．Git 管理 |
 | `member_cache.csv`・`usage_pending.csv` | Notion から取り込んだメンバー・Notion に未送信の利用記録．自動で作られる |
 | `usage.csv`・`inventory.json`・`vending.log` | 利用記録・在庫・ログ．自動で作られる |
+| `chime/` | Notion から取得した退室チャイムの曲（最初の 60 秒の wav）．自動で作られる |
 
 ## 実行・テスト
 

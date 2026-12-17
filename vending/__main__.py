@@ -16,6 +16,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 from vending.chime import ChimeScheduler
+from vending.chime_songs import ChimeSongs
 from vending.config import LOG_PATH, PROJECT_ROOT, Config, load_config
 from vending.controller import Controller
 from vending.dispenser import Dispenser, MockDispenser, SerialDispenser
@@ -64,6 +65,8 @@ def make_notion_sync(config: Config) -> NotionSync:
     if missing:
         sys.exit(f"[Error] .env に {', '.join(missing)} を書いてください")
     database = PROJECT_ROOT / "database"
+    # NOTION_CHIME_ID（退室チャイムの曲の表）は無くてもよい．無ければずんだもんの声で鳴らす
+    chime_id = env.get("NOTION_CHIME_ID") or ""
     return NotionSync(
         Client(auth=env["NOTION_TOKEN"], timeout_ms=15_000),
         env["NOTION_MEMBERS_ID"],
@@ -73,6 +76,8 @@ def make_notion_sync(config: Config) -> NotionSync:
             config.paths.usage_csv, config.app.day_boundary_hour, database / "usage_pending.csv"
         ),
         config.notion.interval_min,
+        chime_id,
+        ChimeSongs(database / "chime") if chime_id else None,
     )
 
 
@@ -97,6 +102,7 @@ def main() -> None:
         members = CsvMemberRepository(config.paths.member_csv)
         usage = CsvUsageStore(config.paths.usage_csv, config.app.day_boundary_hour)
 
+    chime = ChimeScheduler(config.chime, sound, notion.songs if notion is not None else None)
     controller = Controller(
         config,
         members=members,
@@ -105,6 +111,7 @@ def main() -> None:
         dispenser=make_dispenser(config),
         sound=sound,
         notion=notion,
+        chime=chime,
     )
 
     engine = QQmlApplicationEngine()
@@ -121,7 +128,6 @@ def main() -> None:
         window.showFullScreen()
 
     # ---- 退室チャイム ----
-    chime = ChimeScheduler(config.chime, sound)
     chime.start()
 
     # ---- NFC 読み取りスレッド ----

@@ -9,6 +9,7 @@ from enum import Enum
 
 from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, Slot
 
+from vending.chime import ChimeScheduler
 from vending.config import LOG_PATH, Config
 from vending.dispenser import DispenseError, Dispenser
 from vending.flow import CheckResult, available_lanes, check_card
@@ -106,6 +107,7 @@ class Controller(QObject):
         dispenser: Dispenser,
         sound: Sound,
         notion: NotionSync | None = None,
+        chime: ChimeScheduler | None = None,
     ) -> None:
         super().__init__()
         self.config = config
@@ -115,6 +117,7 @@ class Controller(QObject):
         self.dispenser = dispenser
         self.sound = sound
         self.notion = notion
+        self.chime = chime
 
         self._state = State.IDLE
         self._message = ""
@@ -168,6 +171,8 @@ class Controller(QObject):
         cfg = self.config
         serial = f"Arduino ({cfg.serial.port})" if cfg.serial.enabled else "ダミー"
         chime = cfg.chime.time + ("（平日のみ）" if cfg.chime.weekdays_only else "")
+        if self.chime is not None and self.chime.songs is not None:
+            chime += f"．Notion の曲 {self.chime.songs.status()}"
         members = f"{self.members.count()} 人"
         if self.notion is not None:
             members += f"（カード未登録 {len(self._without_card())} 人）"
@@ -467,6 +472,18 @@ class Controller(QObject):
         if self._state is State.ADMIN and name in SOUND_LABELS:
             self.sound.play(name)
             self._admin_changed(f"再生: {SOUND_LABELS[name]}（{name}.wav）")
+
+    @Slot()
+    def playChime(self) -> None:
+        """退室チャイムを試しに鳴らす（曲があればランダムに 1 曲）．"""
+        if self._state is State.ADMIN and self.chime is not None:
+            self._admin_changed(f"再生: 退室チャイム（{self.chime.ring()}）")
+
+    @Slot()
+    def stopSound(self) -> None:
+        if self._state is State.ADMIN:
+            self.sound.stop()
+            self._admin_changed("音を止めました")
 
     @Slot()
     def closeAdmin(self) -> None:

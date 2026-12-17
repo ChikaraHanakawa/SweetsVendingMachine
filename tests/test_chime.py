@@ -1,10 +1,12 @@
 """chime.py のテスト．"""
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QCoreApplication
 
 from vending.chime import ChimeScheduler, should_ring
+from vending.chime_songs import ChimeSongs
 from vending.config import ChimeConfig
 
 EVERY_DAY = ChimeConfig(time="21:30", weekdays_only=False)
@@ -43,6 +45,9 @@ class FakeSound:
     def play(self, name: str) -> None:
         self.played.append(name)
 
+    def play_file(self, path: Path) -> None:
+        self.played.append(path.name)
+
 
 @pytest.fixture(scope="module")
 def app() -> QCoreApplication:
@@ -67,3 +72,14 @@ def test_scheduler_started_after_time_does_not_ring(app) -> None:
     assert sound.played == []
     s.check(now=at(SAT, 21, 30))  # 翌日は鳴る
     assert sound.played == ["good_children"]
+
+
+def test_scheduler_plays_song_from_notion(app, tmp_path: Path) -> None:
+    sound = FakeSound()
+    songs = ChimeSongs(tmp_path, lambda url, out: out.write_bytes(b"RIFF"))
+    s = ChimeScheduler(EVERY_DAY, sound, songs)
+    assert s.ring() == "ずんだもんの声"  # 曲が無いときは，今までどおり
+    songs.update({"https://youtu.be/a": "曲A"})
+    assert s.ring() == "曲A"
+    assert sound.played[0] == "good_children"
+    assert sound.played[1].endswith(".wav")

@@ -46,6 +46,13 @@ class UsageStore(Protocol):
         ...
 
 
+def read_rows(path: Path) -> list[list[str]]:
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8", newline="") as f:
+        return list(csv.reader(f))
+
+
 def write_rows(path: Path, rows: list[list[str]]) -> None:
     """一時ファイルに書いてから置き換える（書き込み中に電源が落ちても壊れない）．"""
     path.parent.mkdir(parents=True, exist_ok=True)

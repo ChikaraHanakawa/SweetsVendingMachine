@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+from vending.chime_songs import ChimeSongs
 from vending.members import Member
 from vending.notion_sync import NotionMemberRepository, NotionSync, NotionUsageStore
 
@@ -17,6 +18,7 @@ class FakeNotion:
         self.members: list[tuple[str, str]] = [("1234567", "山田太郎")]  # （行の ID の後ろ，氏名）
         self.admins: set[str] | None = None  # None: 「管理者」の列が無い表
         self.usage: list[dict] = []
+        self.songs: list[tuple[str, str, bool]] = []  # 退室チャイムの曲（曲名，URL，使う）
         self.offline = False
         self.lose_reply = False  # 登録はされるが，返事が届かない
         self.data_sources = SimpleNamespace(query=self._query)
@@ -35,6 +37,14 @@ class FakeNotion:
                 "has_more": more,
                 "next_cursor": str(i + 1) if more else None,
             }
+        if data_source_id == "C":
+            return {"object": "list", "has_more": False, "next_cursor": None, "results": [
+                {"id": f"s-{i}", "properties": {
+                    "曲名": {"type": "title", "title": [{"plain_text": title}] if title else []},
+                    "URL": {"type": "url", "url": url},
+                    "使う": {"type": "checkbox", "checkbox": use},
+                }} for i, (title, url, use) in enumerate(self.songs)
+            ]}
         by_name, by_day = kwargs["filter"]["and"]
         hits = [
             p for p in self.usage
@@ -227,3 +237,27 @@ def test_cancelled_usage_is_not_sent(tmp_path: Path) -> None:
     sync.usage.cancel("1234567", NOW)
     assert [row[2] for row in sync.usage.pending()] == ["7654321"]
     assert not sync.usage.has_used("1234567", NOW)
+
+
+def test_chime_songs_are_pulled(tmp_path: Path) -> None:
+    notion = FakeNotion()
+    notion.songs = [
+        ("曲A", "https://youtu.be/a", True),
+        ("", "https://youtu.be/b", True),     # 曲名が空なら URL を名前にする
+        ("曲C", "https://youtu.be/c", False),  # 「使う」にチェックが無い
+        ("曲D", None, True),                   # URL が空
+    ]
+    fetched: list[str] = []
+    songs = ChimeSongs(tmp_path / "chime", lambda url, out: (fetched.append(url), out.write_bytes(b"")))
+    sync = make(tmp_path, notion)
+    sync.chime_id, sync.songs = "C", songs
+    sync.sync()
+    assert fetched == ["https://youtu.be/a", "https://youtu.be/b"]
+    assert {songs.pick()[0] for _ in range(50)} == {"曲A", "https://youtu.be/b"}
+    assert "失敗" not in sync.status()
+
+
+def test_chime_songs_are_optional(tmp_path: Path) -> None:
+    sync = make(tmp_path, FakeNotion())  # NOTION_CHIME_ID が無い
+    sync.sync()
+    assert "失敗" not in sync.status()

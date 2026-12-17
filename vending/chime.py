@@ -6,13 +6,14 @@ from datetime import date, datetime, time
 
 from PySide6.QtCore import QObject, QTimer
 
+from vending.chime_songs import ChimeSongs
 from vending.config import ChimeConfig
 from vending.sound import Sound
 
 logger = logging.getLogger(__name__)
 
 CHECK_INTERVAL_MS = 30_000     # 30 秒ごとに時刻を確認する
-CHIME_SOUND = "good_children"  # database/wav/good_children.wav
+CHIME_SOUND = "good_children"  # database/wav/good_children.wav（曲が無いときに鳴らす）
 
 
 def parse_hhmm(text: str) -> time:
@@ -34,10 +35,11 @@ def should_ring(now: datetime, last_rung: date | None, cfg: ChimeConfig) -> bool
 
 
 class ChimeScheduler(QObject):
-    def __init__(self, cfg: ChimeConfig, sound: Sound) -> None:
+    def __init__(self, cfg: ChimeConfig, sound: Sound, songs: ChimeSongs | None = None) -> None:
         super().__init__()
         self.cfg = cfg
         self.sound = sound
+        self.songs = songs
         self.last_rung: date | None = None
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.check)
@@ -55,5 +57,16 @@ class ChimeScheduler(QObject):
         now = now or datetime.now()
         if should_ring(now, self.last_rung, self.cfg):
             self.last_rung = now.date()
+            self.ring()
+
+    def ring(self) -> str:
+        """Notion の曲からランダムに 1 曲流す．曲が無ければずんだもんの声．流したものの名前を返す．"""
+        song = self.songs.pick() if self.songs is not None else None
+        if song is None:
             logger.info("退室チャイムを鳴らします")
             self.sound.play(CHIME_SOUND)
+            return "ずんだもんの声"
+        title, path = song
+        logger.info("退室チャイムを鳴らします: %s", title)
+        self.sound.play_file(path)
+        return title

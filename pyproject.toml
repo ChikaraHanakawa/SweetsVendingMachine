@@ -12,6 +12,7 @@ dependencies = [
     "pyserial>=3.5",
     "pyside6>=6.11.1",
     "python-dotenv>=1.2.2",
+    "yt-dlp[default,deno]>=2026.12.12",
 ]
 
 [dependency-groups]

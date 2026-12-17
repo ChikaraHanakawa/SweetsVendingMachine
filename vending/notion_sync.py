@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import csv
 import logging
 import threading
 from dataclasses import dataclass
@@ -17,25 +16,20 @@ from notion_client.helpers import collect_paginated_api
 from PySide6.QtCore import QObject, Signal
 
 from vending.members import ADMIN_MARK, Member
-from vending.usage import CsvUsageStore, business_date, write_rows
+from vending.chime_songs import ChimeSongs
+from vending.usage import CsvUsageStore, business_date, read_rows, write_rows
 
 logger = logging.getLogger(__name__)
 
 # Notion の表の列名（tools/setup_notion.py が作る表と同じ）
 MEMBER_NAME, MEMBER_ADMIN = "氏名", "管理者"
 USAGE_NAME, USAGE_DAY, USAGE_TIME, USAGE_LANE = "氏名", "利用日", "時刻", "レーン"
+CHIME_TITLE, CHIME_URL, CHIME_USE = "曲名", "URL", "使う"
 
 
 def plain_text(prop: dict) -> str:
     """タイトル列・テキスト列の中身を文字列にする．"""
     return "".join(part["plain_text"] for part in prop[prop["type"]]).strip()
-
-
-def read_rows(path: Path) -> list[list[str]]:
-    if not path.exists():
-        return []
-    with open(path, encoding="utf-8", newline="") as f:
-        return list(csv.reader(f))
 
 
 @dataclass(frozen=True)
@@ -167,6 +161,8 @@ class NotionSync(QObject):
         members: NotionMemberRepository,
         usage: NotionUsageStore,
         interval_min: float,
+        chime_id: str = "",
+        songs: ChimeSongs | None = None,
     ) -> None:
         super().__init__()
         self.client = client
@@ -175,6 +171,8 @@ class NotionSync(QObject):
         self.members = members
         self.usage = usage
         self.interval_sec = interval_min * 60
+        self.chime_id = chime_id  # 空なら，退室チャイムの曲は使わない
+        self.songs = songs
         self._result = "まだ同期していません"
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -200,7 +198,10 @@ class NotionSync(QObject):
         now = datetime.now().strftime("%H:%M")
         errors = []
         # 片方が失敗しても，もう片方は行う
-        for label, job in (("メンバー", self._pull_members), ("記録", self._push_usage)):
+        jobs = [("メンバー", self._pull_members), ("記録", self._push_usage)]
+        if self.chime_id and self.songs is not None:
+            jobs.append(("曲", self._pull_songs))  # 曲の取得は時間がかかるので最後
+        for label, job in jobs:
             try:
                 job()
             except Exception as e:  # 通信・権限・列名の間違いなど．次の同期でやり直す
@@ -229,6 +230,16 @@ class NotionSync(QObject):
             "Notion からメンバーを %d 人取り込みました（管理者 %d 人，カード未登録 %d 人）",
             len(people), admins, len(self.members.without_card()),
         )
+
+    def _pull_songs(self) -> None:
+        pages = collect_paginated_api(self.client.data_sources.query, data_source_id=self.chime_id)
+        songs: dict[str, str] = {}
+        for page in pages:
+            props = page["properties"]
+            url = ((props.get(CHIME_URL) or {}).get("url") or "").strip()
+            if url and (props.get(CHIME_USE) or {}).get("checkbox") is True:
+                songs[url] = plain_text(props[CHIME_TITLE]) or url
+        self.songs.update(songs)
 
     def _push_usage(self) -> None:
         for row in self.usage.pending():
