@@ -167,14 +167,14 @@ def test_cards_survive_removing_id_column(tmp_path: Path) -> None:
     again.sync()
     assert again.members.find("1234567") == Member("1234567", "山田太郎")
     assert again.members.without_card() == [("p-new", "新人")]
-    again.members.register("26S0001", "p-new")
+    again.members.register("26S0001", "p-new", NOW)
     assert make(tmp_path, notion).members.find("26S0001").name == "新人"  # 再起動しても残る
 
 
 def test_import_does_not_overwrite_registered_card(tmp_path: Path) -> None:
     notion = FakeNotion()
     sync = make(tmp_path, notion)
-    sync.members.register("25S9999", YAMADA)
+    sync.members.register("25S9999", YAMADA, NOW)
     sync.sync()
     assert sync.members.find("25S9999").name == "山田太郎"
     assert sync.members.find("1234567") is None
@@ -189,7 +189,7 @@ def test_deleted_member_can_register_again(tmp_path: Path) -> None:
     notion.members = [("again", "山田太郎")]
     sync.sync()
     assert sync.members.find("1234567") is None
-    sync.members.register("1234567", "p-again")
+    sync.members.register("1234567", "p-again", NOW)
     assert sync.members.find("1234567").name == "山田太郎"
 
 
@@ -210,3 +210,25 @@ def test_unknown_member_id_is_not_sent(tmp_path: Path) -> None:
     sync.sync()
     assert "25S0001" not in str(notion.usage)
     assert sync.usage.pending() == []
+
+
+def test_registered_list_and_unregister(tmp_path: Path) -> None:
+    notion = FakeNotion()
+    make(tmp_path, notion).sync()
+    notion.has_id_column = False
+    notion.members.append(("new", "新人"))
+    sync = make(tmp_path, notion)
+    sync.sync()
+    sync.members.register("26S0001", "p-new", NOW)
+    again = make(tmp_path, notion)  # 再起動しても，登録した日時が残る
+    assert again.members.registered() == [
+        ("26S0001", "新人", "2026-12-16 15:00"), ("1234567", "山田太郎", "")
+    ]
+    again.members.unregister("26S0001")
+    assert make(tmp_path, notion).members.without_card() == [("p-new", "新人")]
+
+
+def test_old_cards_file_is_readable(tmp_path: Path) -> None:
+    (tmp_path / "cache.csv").write_text(f"{YAMADA},山田太郎,\n", encoding="utf-8")
+    (tmp_path / "cards.csv").write_text(f"1234567,{YAMADA}\n", encoding="utf-8")  # 日時の列が無い
+    assert make(tmp_path, FakeNotion()).members.find("1234567").name == "山田太郎"

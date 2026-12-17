@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 class State(Enum):
     IDLE = "IDLE"              # カード待ち
     CHOOSE = "CHOOSE"          # 管理者が，お菓子か管理画面かを選ぶ
+    REGISTER = "REGISTER"      # 初めてのカード．自分の名前を選んで登録する
     SELECT = "SELECT"          # レーン選択
     DISPENSING = "DISPENSING"  # 払い出し中
     DONE = "DONE"              # 完了
@@ -91,6 +92,7 @@ class Controller(QObject):
     MESSAGE_MS = 3000
     ERROR_MS = 6000
     SELECT_TIMEOUT_MS = 30000
+    REGISTER_TIMEOUT_MS = 60000
     ADMIN_TIMEOUT_MS = 120000
 
     def __init__(
@@ -116,7 +118,7 @@ class Controller(QObject):
         self._message = ""
         self._nfc_connected = False
         self._student_id: str | None = None  # 認証済みで，まだ受け取っていない人
-        self._register_for = ""  # 管理画面で，次にかざしたカードを登録する相手（Notion の行の ID）
+        self._register_for = ""  # カードを登録する相手として選んだ人（Notion の行の ID）
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -187,12 +189,23 @@ class Controller(QObject):
     notionEnabled = Property(bool, _get_notion_enabled, constant=True)
 
     def _get_without_card(self) -> list[dict]:
-        """管理画面の「カード」に並べる，カードが未登録の人．"""
+        """カードが未登録の人（管理画面の「カード」と，初めてのカードの登録画面に並べる）．"""
         if self.notion is None:
             return []
         return [{"id": page_id, "name": name} for page_id, name in self.members.without_card()]
 
     withoutCard = Property("QVariantList", _get_without_card, notify=adminInfoChanged)
+
+    def _get_registered_cards(self) -> list[dict]:
+        """管理画面の「カード」に並べる，登録済みの人．"""
+        if self.notion is None:
+            return []
+        return [
+            {"id": student_id, "name": name, "at": at or "（引き継ぎ）"}
+            for student_id, name, at in self.members.registered()
+        ]
+
+    registeredCards = Property("QVariantList", _get_registered_cards, notify=adminInfoChanged)
 
     def _get_register_for(self) -> str:
         return self._register_for
@@ -246,6 +259,12 @@ class Controller(QObject):
             student_id, datetime.now(), self.members, self.usage, self.inventory, self._lane_ids()
         )
         logger.info("判定: %s → %s", student_id, result.name)
+        if result is CheckResult.NOT_MEMBER and self.notion is not None:
+            self.notion.request()  # 名前を書いたばかりの人も，すぐ一覧に出るように
+            if self.members.without_card():
+                self._student_id = student_id
+                self._start_register()
+                return
         if result is not CheckResult.OK:
             text, sound = CHECK_FEEDBACK[result]
             self.sound.play(sound)
@@ -260,6 +279,12 @@ class Controller(QObject):
         else:
             self.lanesChanged.emit()  # 最新の在庫で選択画面を出す
             self._go(State.SELECT, f"{member.name} さん，どれにする？", self.SELECT_TIMEOUT_MS)
+
+    def _start_register(self) -> None:
+        """初めてのカード．カードが未登録の人の中から，自分の名前を選んでもらう．"""
+        self._register_for = ""
+        self.adminInfoChanged.emit()
+        self._go(State.REGISTER, "あなたの名前を選んでください", self.REGISTER_TIMEOUT_MS)
 
     @Slot(str)
     def onReadError(self, kind: str) -> None:
@@ -306,8 +331,30 @@ class Controller(QObject):
             self._start_user(self._student_id)
 
     @Slot()
+    def confirmRegister(self) -> None:
+        """登録の確認で「はい」を押した．登録して，そのままお菓子の選択に進む．"""
+        if self._state is not State.REGISTER or not self._register_for:
+            return
+        student_id, page_id = self._student_id, self._register_for
+        name = dict(self.members.without_card()).get(page_id)
+        if name is None:  # 選んだ後に，Notion から消えた
+            self._start_register()
+            return
+        self.members.register(student_id, page_id, datetime.now())
+        logger.info("本人がカードを登録しました: %s → %s", student_id, name)
+        self._register_for = ""
+        self.adminInfoChanged.emit()
+        self._start_user(student_id)
+
+    @Slot()
+    def reselectPerson(self) -> None:
+        """登録の確認で「選び直す」を押した．"""
+        if self._state is State.REGISTER:
+            self._start_register()
+
+    @Slot()
     def cancel(self) -> None:
-        if self._state in (State.SELECT, State.CHOOSE):
+        if self._state in (State.SELECT, State.CHOOSE, State.REGISTER):
             logger.info("選択をやめました")
             self._back_to_idle()
 
@@ -348,10 +395,24 @@ class Controller(QObject):
 
     @Slot(str)
     def selectPerson(self, page_id: str) -> None:
-        """カードを登録する人を選ぶ．次にかざしたカードが，その人のものになる．"""
+        """カードを登録する人を選ぶ．管理画面では，次にかざしたカードがその人のものになる．"""
         name = dict(self.members.without_card()).get(page_id) if self.notion is not None else None
-        if self._state is State.ADMIN and name:
+        if not name:
+            return
+        if self._state is State.ADMIN:
             self._admin_changed(f"{name} さんの学生証をかざしてください", page_id)
+        elif self._state is State.REGISTER:
+            self._register_for = page_id
+            self.adminInfoChanged.emit()
+            self._go(State.REGISTER, f"{name} さんで登録します．よろしいですか？", self.REGISTER_TIMEOUT_MS)
+
+    @Slot(str)
+    def unregisterCard(self, student_id: str) -> None:
+        """管理画面で，カードの登録を取り消す．"""
+        member = self.members.find(student_id)
+        if self._state is State.ADMIN and self.notion is not None and member is not None:
+            self.members.unregister(student_id)
+            self._admin_changed(f"{member.name} さんの登録（{student_id}）を取り消しました")
 
     @Slot(str)
     def playSound(self, name: str) -> None:
@@ -391,7 +452,8 @@ class Controller(QObject):
         if name is None:  # 選んだ後に，Notion から消えた
             self._admin_changed("選んだ人がメンバー表にいません")
             return
-        self.members.register(student_id, self._register_for)
+        self.members.register(student_id, self._register_for, datetime.now())
+        logger.info("管理者がカードを登録しました: %s → %s", student_id, name)
         self._admin_changed(f"{name} さんのカードを登録しました")
 
     def _admin_changed(self, text: str, register_for: str = "") -> None:

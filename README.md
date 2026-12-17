@@ -52,7 +52,7 @@ cp config.example.toml config.toml
 | `[[lanes]]` | レーンごとの番号・名前・容量 |
 
 Notion と同期するときは，`.env` に `NOTION_TOKEN`・`NOTION_MEMBERS_ID`・`NOTION_USAGE_ID` を書きます（表は `tools/setup_notion.py` で作ります）．
-学籍番号は Notion に置きません．Notion の「自販機メンバー」には氏名だけを書き，管理画面の「カード」で名前を選んで学生証をかざすと登録できます．
+学籍番号は Notion に置きません．Notion の「自販機メンバー」に氏名を書くと，本人が初めて学生証をかざしたときに，自分の名前を選んで登録できます（管理画面の「カード」で，確認・取り消し・代わりの登録ができます）．
 利用記録は手元の CSV に書いてから Notion に送るので，ネットワークが切れても動きます．
 
 `database/` に置くもの（`wav/` 以外は Git 管理外）:
@@ -60,7 +60,7 @@ Notion と同期するときは，`.env` に `NOTION_TOKEN`・`NOTION_MEMBERS_ID
 | ファイル | 内容 |
 |---|---|
 | `member.csv` | メンバー一覧（`学籍番号,氏名`）．手で作る（Notion と同期しないときだけ使う） |
-| `cards.csv` | 学籍番号と Notion のメンバーの対応．管理画面でカードを登録すると作られる（消えると登録し直しになる） |
+| `cards.csv` | 学籍番号と Notion のメンバーの対応．カードを登録すると作られる（消えると登録し直しになる） |
 | `wav/*.wav` | 音声（VOICEVOX:ずんだもん）．`tools/make_voices.py` で作る．Git 管理 |
 | `member_cache.csv`・`usage_pending.csv` | Notion から取り込んだメンバー・Notion に未送信の利用記録．自動で作られる |
 | `usage.csv`・`inventory.json`・`vending.log` | 利用記録・在庫・ログ．自動で作られる |

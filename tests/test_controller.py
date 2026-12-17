@@ -248,7 +248,7 @@ def make_notion_admin(tmp_path: Path) -> Controller:
     c.notion = FakeNotionSync()
     c.members = NotionMemberRepository(tmp_path / "cache.csv", tmp_path / "cards.csv")
     c.members.replace({"p-1": Person("山田太郎", False), "p-2": Person("新人", False)})
-    c.members.register(MEMBER, "p-1")
+    c.members.register(MEMBER, "p-1", datetime.now())
     return c
 
 
@@ -363,3 +363,58 @@ def test_old_config_with_dev_mode(tmp_path: Path) -> None:
     text = (PROJECT_ROOT / "config.example.toml").read_text(encoding="utf-8")
     (tmp_path / "c.toml").write_text(text.replace("[app]\n", "[app]\ndev_mode = true\n"), encoding="utf-8")
     assert load_config(tmp_path / "c.toml") == load_config(PROJECT_ROOT / "config.example.toml")
+
+
+def test_first_card_registers_itself(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
+    c.onCardRead("26S0001")
+    assert c.property("state") == "REGISTER"
+    assert c.notion.requests == 1  # 名前を書いたばかりでも出るように，同期する
+    assert [p["name"] for p in c.property("withoutCard")] == ["新人"]  # 登録済みの人は選べない
+    c.confirmRegister()            # 選ぶ前は何も起きない
+    c.selectPerson("p-1")
+    assert c.property("registerFor") == ""
+    c.selectPerson("p-2")
+    c.reselectPerson()
+    assert c.property("registerFor") == ""
+    c.selectPerson("p-2")
+    c.onCardRead("26S0002")        # 途中でほかのカードをかざしても無視する
+    assert c.members.find("26S0001") is None  # 「はい」を押すまで登録しない
+    c.confirmRegister()
+    assert c.members.find("26S0001").name == "新人"
+    assert c.property("state") == "SELECT"    # そのままお菓子を選べる
+    c.selectLane(1)
+    wait_state(app, c, "DONE")
+    assert c.usage.has_used("26S0001", datetime.now())
+
+
+def test_register_cancel_and_timeout(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
+    c.REGISTER_TIMEOUT_MS = 100
+    c.onCardRead("26S0001")
+    c.selectPerson("p-2")
+    c.cancel()
+    assert c.property("state") == "IDLE"
+    c.onCardRead("26S0001")
+    assert c.property("registerFor") == ""
+    wait_state(app, c, "IDLE")
+    assert c.members.find("26S0001") is None
+
+
+def test_unknown_card_when_everyone_is_registered(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
+    c.members.register("26S0001", "p-2", datetime.now())
+    c.onCardRead("26S0002")
+    assert c.property("state") == "MESSAGE"
+    assert c.sound.played == ["not_reg_student"]
+
+
+def test_admin_cancels_registration(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
+    c.unregisterCard(MEMBER)  # 管理画面でなければ何もしない
+    assert c.members.find(MEMBER) is not None
+    c.onCardRead(ADMIN)
+    assert [r["id"] for r in c.property("registeredCards")] == [MEMBER]
+    c.unregisterCard(MEMBER)
+    assert c.members.find(MEMBER) is None
+    assert c.property("registeredCards") == []

@@ -12,6 +12,10 @@ Window {
 
     readonly property string st: controller.state
     property string adminTab: "stock"  // 管理画面で開いているタブ
+    property bool showRegistered: false  // 管理画面の「カード」で，登録済みの人を見ている
+    property string cancelling: ""       // 「取り消す」を 1 回押した登録（もう 1 回押すと取り消す）
+    onShowRegisteredChanged: cancelling = ""
+    onAdminTabChanged: showRegistered = false
     onStChanged: if (st !== "ADMIN") adminTab = "stock"
 
     // 待機画面に出す日時と利用人数（待機中だけ 1 秒ごとに更新する）
@@ -69,6 +73,7 @@ Window {
         anchors.horizontalCenter: parent.horizontalCenter
         text: st === "IDLE" ? "学生証をかざしてください"
             : st === "CHOOSE" ? "どちらを使いますか？"
+            : st === "REGISTER" ? "はじめての方ですね"
             : st === "SELECT" ? "お菓子を選んでね"
             : st === "DISPENSING" ? "準備中…"
             : st === "ADMIN" ? "管理モード"
@@ -89,7 +94,7 @@ Window {
         wrapMode: Text.Wrap
         text: controller.message
         color: st === "ERROR" ? "#EF9A9A" : "#FFE082"
-        font.pixelSize: st === "SELECT" || st === "ADMIN" ? 28 : 40
+        font.pixelSize: st === "SELECT" || st === "ADMIN" || st === "REGISTER" ? 28 : 40
         font.bold: true
     }
 
@@ -228,20 +233,43 @@ Window {
             }
         }
 
+        // 初めてのカード: 選んだ名前でよいかを確かめる
+        Row {
+            visible: st === "REGISTER" && controller.registerFor !== ""
+            anchors.centerIn: parent
+            spacing: 40
+
+            BigButton {
+                width: 300; height: 130
+                text: "はい"
+                fontSize: 32
+                onClicked: controller.confirmRegister()
+            }
+            BigButton {
+                width: 300; height: 130
+                text: "選び直す"
+                fontSize: 32
+                baseColor: "#607D8B"
+                onClicked: controller.reselectPerson()
+            }
+        }
+
         // 管理画面（カードの登録）
         Text {
-            visible: st === "ADMIN" && adminTab === "card" && controller.withoutCard.length === 0
+            visible: st === "ADMIN" && adminTab === "card" && !showRegistered && controller.withoutCard.length === 0
             anchors.centerIn: parent
             horizontalAlignment: Text.AlignHCenter
             text: "カードが未登録の人はいません\n新しい人は，Notion に氏名を書いてから\n「今すぐ同期」を押す"
             color: "#B0BEC5"
             font.pixelSize: 24
         }
+        // カードが未登録の人（管理画面と，初めてのカードの登録で使う）
         Flickable {
-            visible: st === "ADMIN" && adminTab === "card"
+            visible: (st === "ADMIN" && adminTab === "card" && !showRegistered)
+                  || (st === "REGISTER" && controller.registerFor === "")
             anchors.left: parent.left
-            anchors.right: syncButton.left
-            anchors.rightMargin: 16
+            anchors.right: st === "ADMIN" ? syncButton.left : parent.right
+            anchors.rightMargin: st === "ADMIN" ? 16 : 0
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             contentHeight: people.height
@@ -249,6 +277,7 @@ Window {
 
             Grid {
                 id: people
+                x: st === "REGISTER" ? (parent.width - width) / 2 : 0
                 columns: 3
                 spacing: 12
 
@@ -264,6 +293,63 @@ Window {
                         onClicked: controller.selectPerson(modelData.id)
                     }
                 }
+            }
+        }
+
+        // 管理画面（登録済みのカード．新しい順）
+        ListView {
+            visible: st === "ADMIN" && adminTab === "card" && showRegistered
+            anchors.left: parent.left
+            anchors.right: syncButton.left
+            anchors.rightMargin: 16
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            clip: true
+            spacing: 6
+            model: controller.registeredCards
+
+            delegate: Row {
+                spacing: 12
+
+                Repeater {
+                    model: [[200, modelData.name], [120, modelData.id], [230, modelData.at]]
+
+                    Text {
+                        width: modelData[0]
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData[1]
+                        color: "white"
+                        font.pixelSize: 22
+                        elide: Text.ElideRight
+                    }
+                }
+                Button {
+                    width: 190; height: 50
+                    text: cancelling === modelData.id ? "本当に取り消す" : "取り消す"
+                    font.pixelSize: 20
+                    font.bold: cancelling === modelData.id
+                    onClicked: {
+                        if (cancelling === modelData.id) {
+                            cancelling = ""
+                            controller.unregisterCard(modelData.id)
+                        } else {
+                            cancelling = modelData.id
+                        }
+                    }
+                }
+            }
+        }
+        Button {
+            visible: st === "ADMIN" && adminTab === "card"
+            anchors.horizontalCenter: syncButton.horizontalCenter
+            anchors.top: syncButton.bottom
+            anchors.topMargin: 12
+            width: 140; height: 68
+            text: showRegistered ? "未登録の人" : "登録済み"
+            font.pixelSize: 22
+            onClicked: {
+                showRegistered = !showRegistered
+                controller.refreshAdmin()  // 登録の途中なら，やめる
             }
         }
 
@@ -367,9 +453,20 @@ Window {
             }
         }
 
+        // 初めてのカード: 注意書き
+        Text {
+            visible: st === "REGISTER"
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            text: "かざした学生証の番号と日時を記録します．ほかの人の名前を選ばないでください\n名前が無いときは「やめる」を押し，管理者に伝えてください"
+            color: "#B0BEC5"
+            font.pixelSize: 18
+        }
+
         // 選択をやめる
         BigButton {
-            visible: st === "SELECT" || st === "CHOOSE"
+            visible: st === "SELECT" || st === "CHOOSE" || st === "REGISTER"
             anchors.right: parent.right
             text: "やめる"
             baseColor: "#607D8B"

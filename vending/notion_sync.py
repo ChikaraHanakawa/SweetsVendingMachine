@@ -59,6 +59,14 @@ class Person:
     is_admin: bool
 
 
+@dataclass(frozen=True)
+class Card:
+    """登録された学生証．"""
+
+    page_id: str        # Notion の行の ID
+    registered_at: str  # 登録した日時（Notion の表から引き継いだ分は空）
+
+
 class NotionMemberRepository:
     """Notion のメンバーと，手元の「学籍番号 → Notion の行」の対応（cards）を組み合わせて照合する．
 
@@ -74,10 +82,15 @@ class NotionMemberRepository:
             row[0]: Person(row[1], row[2] == ADMIN_MARK)
             for row in read_rows(cache) if len(row) == 3 and "-" in row[0]
         }
-        self._cards = {row[0]: row[1] for row in read_rows(cards) if len(row) == 2}
+        # 日時の列が無い以前の形式も読む
+        self._cards = {
+            row[0]: Card(row[1], row[2] if len(row) == 3 else "")
+            for row in read_rows(cards) if len(row) in (2, 3)
+        }
 
     def find(self, student_id: str) -> Member | None:
-        person = self._people.get(self._cards.get(student_id, ""))
+        card = self._cards.get(student_id)
+        person = self._people.get(card.page_id) if card else None
         return Member(student_id, person.name, person.is_admin) if person else None
 
     def count(self) -> int:
@@ -85,13 +98,27 @@ class NotionMemberRepository:
 
     def without_card(self) -> list[tuple[str, str]]:
         """カードが未登録の人（行の ID，氏名）．"""
-        registered = set(self._cards.values())
+        registered = {card.page_id for card in self._cards.values()}
         return [(page_id, p.name) for page_id, p in self._people.items() if page_id not in registered]
 
-    def register(self, student_id: str, page_id: str) -> None:
+    def registered(self) -> list[tuple[str, str, str]]:
+        """カードを登録した人（学籍番号，氏名，登録した日時）．新しい順．"""
+        rows = [
+            (student_id, self._people[card.page_id].name, card.registered_at)
+            for student_id, card in self._cards.items() if card.page_id in self._people
+        ]
+        return sorted(rows, key=lambda row: row[2], reverse=True)
+
+    def register(self, student_id: str, page_id: str, now: datetime) -> None:
         """学生証を，Notion のメンバーに結び付ける．"""
         with self._lock:
-            self._save_cards({**self._cards, student_id: page_id})
+            card = Card(page_id, now.isoformat(sep=" ", timespec="minutes"))
+            self._save_cards({**self._cards, student_id: card})
+
+    def unregister(self, student_id: str) -> None:
+        """登録を取り消す．その人は「カードが未登録」に戻る．"""
+        with self._lock:
+            self._save_cards({k: card for k, card in self._cards.items() if k != student_id})
 
     def replace(self, people: dict[str, Person]) -> None:
         write_rows(self._cache, [
@@ -102,17 +129,17 @@ class NotionMemberRepository:
     def import_cards(self, cards: dict[str, str]) -> None:
         """Notion の「学籍番号」列に残っている番号を，手元に引き継ぐ（登録済みのものは変えない）．"""
         with self._lock:
-            registered = set(self._cards.values())
+            registered = {card.page_id for card in self._cards.values()}
             new = {
-                student_id: page_id for student_id, page_id in cards.items()
+                student_id: Card(page_id, "") for student_id, page_id in cards.items()
                 if self.find(student_id) is None and page_id not in registered
             }
             if new:
                 self._save_cards({**self._cards, **new})
                 logger.info("学籍番号を %d 人分，Notion から手元に引き継ぎました", len(new))
 
-    def _save_cards(self, cards: dict[str, str]) -> None:
-        write_rows(self._cards_path, [list(row) for row in cards.items()])
+    def _save_cards(self, cards: dict[str, Card]) -> None:
+        write_rows(self._cards_path, [[k, c.page_id, c.registered_at] for k, c in cards.items()])
         self._cards = cards
 
 
