@@ -74,7 +74,7 @@ Window {
         anchors.top: parent.top
         anchors.topMargin: 32
         anchors.horizontalCenter: parent.horizontalCenter
-        text: st === "IDLE" ? "学生証をかざしてください"
+        text: st === "IDLE" ? "学生証をかざしてね！"
             : st === "CHOOSE" ? "どちらを使いますか？"
             : st === "CHECKING" || st === "REGISTER" ? "はじめての方ですね"
             : st === "SELECT" ? "お菓子を選んでね"
