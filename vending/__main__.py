@@ -83,8 +83,7 @@ def main() -> None:
 
     config = load_config()
     logger.info(
-        "設定を読み込みました (fullscreen=%s, dev_mode=%s, lanes=%d)",
-        config.app.fullscreen, config.app.dev_mode, len(config.lanes),
+        "設定を読み込みました (fullscreen=%s, lanes=%d)", config.app.fullscreen, len(config.lanes)
     )
 
     app = QGuiApplication(sys.argv)

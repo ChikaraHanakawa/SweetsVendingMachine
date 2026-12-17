@@ -14,7 +14,6 @@ LOG_PATH = PROJECT_ROOT / "database" / "vending.log"
 @dataclass(frozen=True)
 class AppConfig:
     fullscreen: bool
-    dev_mode: bool
     day_boundary_hour: int
     admin_ids: tuple[str, ...] = ()  # 管理者の学籍番号．かざすと管理画面が出る
 
@@ -90,9 +89,11 @@ def load_config(path: Path | None = None) -> Config:
     with open(path, "rb") as f:  # tomllib はバイナリモードで開く
         raw = tomllib.load(f)
 
+    app = raw["app"]
+    app.pop("dev_mode", None)  # 廃止した項目．古い config.toml に残っていても読めるようにする
     paths = raw["paths"]
     return Config(
-        app=AppConfig(**{**raw["app"], "admin_ids": tuple(raw["app"].get("admin_ids", []))}),
+        app=AppConfig(**{**app, "admin_ids": tuple(app.get("admin_ids", []))}),
         paths=PathsConfig(
             member_csv=_to_abs(paths["member_csv"]),
             usage_csv=_to_abs(paths.get("usage_csv", "database/usage.csv")),

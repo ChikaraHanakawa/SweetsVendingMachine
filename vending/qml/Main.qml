@@ -14,6 +14,20 @@ Window {
     property string adminTab: "stock"  // 管理画面で開いているタブ
     onStChanged: if (st !== "ADMIN") adminTab = "stock"
 
+    // 待機画面に出す日時と利用人数（待機中だけ 1 秒ごとに更新する）
+    property date now: new Date()
+    property int todayCount: 0
+    Timer {
+        interval: 1000
+        repeat: true
+        running: st === "IDLE"
+        triggeredOnStart: true
+        onTriggered: {
+            now = new Date()
+            todayCount = controller.todayCount()
+        }
+    }
+
     // ---- ロゴ ----
     Image {
         anchors.top: parent.top
@@ -23,6 +37,28 @@ Window {
         source: "assets/logo.png"
         fillMode: Image.PreserveAspectFit
         mipmap: true
+    }
+
+    // ---- 日付と時刻（待機中） ----
+    Column {
+        visible: st === "IDLE"
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 24
+
+        Text {
+            anchors.right: parent.right
+            text: Qt.formatDate(now, "M月d日") + "（" + "日月火水木金土"[now.getDay()] + "）"
+            color: "#B0BEC5"
+            font.pixelSize: 22
+        }
+        Text {
+            anchors.right: parent.right
+            text: Qt.formatTime(now, "HH:mm")
+            color: "white"
+            font.pixelSize: 44
+            font.bold: true
+        }
     }
 
     // ---- 見出し ----
@@ -69,6 +105,7 @@ Window {
         CardReader {
             visible: st === "IDLE"
             anchors.centerIn: parent
+            anchors.verticalCenterOffset: -28  // 下の枠に重ならないように
         }
 
         // 管理者: お菓子か管理画面かを選ぶ
@@ -259,9 +296,36 @@ Window {
         id: bottomBar
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: devRow.top
+        anchors.bottom: parent.bottom
         anchors.margins: 16
         height: 80
+
+        // 待機中: 本日の利用人数と，お菓子の残り
+        Row {
+            id: infoRow
+            visible: st === "IDLE"
+            anchors.fill: parent
+            spacing: 12
+
+            readonly property real cellWidth:
+                (width - spacing * controller.lanes.length) / (controller.lanes.length + 1)
+
+            InfoCell {
+                width: infoRow.cellWidth; height: infoRow.height
+                label: "本日の利用"
+                value: todayCount + " 人"
+            }
+            Repeater {
+                model: controller.lanes
+
+                InfoCell {
+                    width: infoRow.cellWidth; height: infoRow.height
+                    label: modelData.name
+                    value: modelData.soldOut ? "売り切れ" : "あと " + modelData.stock + " 個"
+                    valueColor: modelData.soldOut ? "#EF9A9A" : "#FFE082"
+                }
+            }
+        }
 
         // 選択をやめる
         BigButton {
@@ -312,34 +376,6 @@ Window {
             text: "閉じる"
             baseColor: "#607D8B"
             onClicked: controller.closeAdmin()
-        }
-    }
-
-    // ---- dev_mode のときだけ: 学籍番号を手で入れて「かざした」ことにする ----
-    Row {
-        id: devRow
-        visible: controller.devMode
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 16
-        anchors.horizontalCenter: parent.horizontalCenter
-        spacing: 16
-
-        TextField {
-            id: fakeId
-            width: 300
-            font.pixelSize: 24
-            placeholderText: "ダミー学籍番号"
-            onAccepted: send.clicked()
-        }
-
-        Button {
-            id: send
-            text: "かざす"
-            font.pixelSize: 24
-            onClicked: {
-                controller.injectCard(fakeId.text)
-                fakeId.clear()
-            }
         }
     }
 }

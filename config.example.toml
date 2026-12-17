@@ -1,6 +1,5 @@
 [app]
 fullscreen = true
-dev_mode = true            # true: 画面にダミーカード入力欄を出す / モックを使う
 day_boundary_hour = 0
 admin_ids = []            # 管理者の学籍番号（例: ["1234567"]）．かざすと在庫の管理画面が出る
 

@@ -1,7 +1,7 @@
 """Controller（状態遷移）のテスト．音声と払い出しはダミーを使う．"""
 import dataclasses
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -305,3 +305,18 @@ def test_choose_cancel_and_timeout(app, tmp_path: Path) -> None:
     assert c.property("state") == "IDLE"
     c.onCardRead(MEMBER)
     wait_state(app, c, "IDLE")
+
+
+def test_today_count(app, tmp_path: Path) -> None:
+    c = make(tmp_path)
+    assert c.todayCount() == 0
+    c.usage.record(MEMBER, 1, datetime.now() - timedelta(days=1))  # 昨日の分は数えない
+    assert c.todayCount() == 0
+    c.usage.record(MEMBER, 1, datetime.now())
+    assert c.todayCount() == 1
+
+
+def test_old_config_with_dev_mode(tmp_path: Path) -> None:
+    text = (PROJECT_ROOT / "config.example.toml").read_text(encoding="utf-8")
+    (tmp_path / "c.toml").write_text(text.replace("[app]\n", "[app]\ndev_mode = true\n"), encoding="utf-8")
+    assert load_config(tmp_path / "c.toml") == load_config(PROJECT_ROOT / "config.example.toml")

@@ -149,11 +149,6 @@ class Controller(QObject):
 
     lanes = Property("QVariantList", _get_lanes, notify=lanesChanged)
 
-    def _get_dev_mode(self) -> bool:
-        return self.config.app.dev_mode
-
-    devMode = Property(bool, _get_dev_mode, constant=True)
-
     def _get_sounds(self) -> list[dict]:
         wav_dir = self.config.paths.wav_dir
         return [
@@ -174,7 +169,6 @@ class Controller(QObject):
             ("メンバー", f"{self.members.count()} 人"),
             ("今日の利用", f"{self.usage.count(datetime.now())} 人"),
             ("退室チャイム", chime),
-            ("開発モード", "ON（本番では OFF にする）" if cfg.app.dev_mode else "OFF"),
             ("IP アドレス", local_ip()),
         ]
         if self.notion is not None:
@@ -263,6 +257,11 @@ class Controller(QObject):
             self.adminInfoChanged.emit()
 
     # ---- QML から呼ぶ操作 ----
+
+    @Slot(result=int)
+    def todayCount(self) -> int:
+        """今日受け取った人数（待機画面に出す）．"""
+        return self.usage.count(datetime.now())
 
     @Slot(int)
     def selectLane(self, lane: int) -> None:
@@ -356,14 +355,6 @@ class Controller(QObject):
         logger.info("管理: %s", text)
         self.lanesChanged.emit()
         self._go(State.ADMIN, text, self.ADMIN_TIMEOUT_MS)  # 操作したら放置タイマーを延ばす
-
-    @Slot(str)
-    def injectCard(self, student_id: str) -> None:
-        """dev_mode 用: 画面から入力した学籍番号を，読み取ったものとして扱う．"""
-        student_id = student_id.strip()
-        if self.config.app.dev_mode and student_id:
-            logger.info("ダミーカード: %s", student_id)
-            self.onCardRead(student_id)
 
     # ---- 払い出し ----
 
