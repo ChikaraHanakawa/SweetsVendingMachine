@@ -17,12 +17,12 @@ from setup_notion_views import add_views
 
 from vending.config import PROJECT_ROOT
 from vending.notion_sync import (
-    MEMBER_ADMIN, MEMBER_ID, MEMBER_NAME, USAGE_DAY, USAGE_ID, USAGE_LANE, USAGE_TIME,
+    MEMBER_ADMIN, MEMBER_NAME, USAGE_DAY, USAGE_LANE, USAGE_NAME, USAGE_TIME,
 )
 
 INTRO = [
-    "メンバーを足すときは「自販機メンバー」に 1 行 1 人で書く．氏名が空だと登録されない",
-    "学籍番号は半角で書く",
+    "メンバーを足すときは「自販機メンバー」に 1 行 1 人で氏名を書き，自販機の管理画面の「カード」で学生証を登録する",
+    "学籍番号はここに書かない（自販機の中だけに保存する）",
     "「管理者」にチェックを入れた人がかざすと，お菓子を受け取るか管理画面を開くかを選べる",
     "「自販機の利用記録」は自販機が自動で書き込む",
     "表の列名は変えない（プログラムが列名で読み書きするため）",
@@ -32,11 +32,10 @@ INTRO = [
 TABLES = [
     ("NOTION_MEMBERS_ID", "メンバー", "自販機メンバー", {
         MEMBER_NAME: {"title": {}},
-        MEMBER_ID: {"rich_text": {}},
         MEMBER_ADMIN: {"checkbox": {}},
     }),
     ("NOTION_USAGE_ID", "利用記録", "自販機の利用記録", {
-        USAGE_ID: {"title": {}},
+        USAGE_NAME: {"title": {}},
         USAGE_DAY: {"date": {}},
         USAGE_TIME: {"date": {}},
         USAGE_LANE: {"number": {}},

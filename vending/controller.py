@@ -116,6 +116,7 @@ class Controller(QObject):
         self._message = ""
         self._nfc_connected = False
         self._student_id: str | None = None  # 認証済みで，まだ受け取っていない人
+        self._register_for = ""  # 管理画面で，次にかざしたカードを登録する相手（Notion の行の ID）
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -163,10 +164,13 @@ class Controller(QObject):
         cfg = self.config
         serial = f"Arduino ({cfg.serial.port})" if cfg.serial.enabled else "ダミー"
         chime = cfg.chime.time + ("（平日のみ）" if cfg.chime.weekdays_only else "")
+        members = f"{self.members.count()} 人"
+        if self.notion is not None:
+            members += f"（カード未登録 {len(self.members.without_card())} 人）"
         rows = [
             ("PaSoRi", "接続中" if self._nfc_connected else "未接続"),
             ("払い出し", serial),
-            ("メンバー", f"{self.members.count()} 人"),
+            ("メンバー", members),
             ("今日の利用", f"{self.usage.count(datetime.now())} 人"),
             ("退室チャイム", chime),
             ("IP アドレス", local_ip()),
@@ -182,6 +186,19 @@ class Controller(QObject):
 
     notionEnabled = Property(bool, _get_notion_enabled, constant=True)
 
+    def _get_without_card(self) -> list[dict]:
+        """管理画面の「カード」に並べる，カードが未登録の人．"""
+        if self.notion is None:
+            return []
+        return [{"id": page_id, "name": name} for page_id, name in self.members.without_card()]
+
+    withoutCard = Property("QVariantList", _get_without_card, notify=adminInfoChanged)
+
+    def _get_register_for(self) -> str:
+        return self._register_for
+
+    registerFor = Property(str, _get_register_for, notify=adminInfoChanged)
+
     def _get_recent_log(self) -> str:
         try:
             lines = LOG_PATH.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -196,7 +213,10 @@ class Controller(QObject):
     @Slot(str)
     def onCardRead(self, student_id: str) -> None:
         if self._state is State.ADMIN:
-            self._admin_check_card(student_id)
+            if self._register_for:
+                self._register_card(student_id)
+            else:
+                self._admin_check_card(student_id)
             return
         if self._state not in ACCEPT_CARD_STATES:
             logger.info("%s 中なのでカードを無視します: %s", self._state.value, student_id)
@@ -216,6 +236,7 @@ class Controller(QObject):
 
     def _open_admin(self) -> None:
         self._student_id = None
+        self._register_for = ""
         self.lanesChanged.emit()
         self._go(State.ADMIN, "カードをかざすと，判定だけを確認できます", self.ADMIN_TIMEOUT_MS)
 
@@ -243,7 +264,7 @@ class Controller(QObject):
     @Slot(str)
     def onReadError(self, kind: str) -> None:
         if self._state is State.ADMIN:
-            self._admin_changed(f"読み取りエラー: {READ_ERROR_TEXT.get(kind, kind)}")
+            self._admin_changed(f"読み取りエラー: {READ_ERROR_TEXT.get(kind, kind)}", self._register_for)
             return
         if self._state not in ACCEPT_CARD_STATES:
             return
@@ -313,6 +334,8 @@ class Controller(QObject):
     def refreshAdmin(self) -> None:
         """「状態」「ログ」を最新にする．"""
         if self._state is State.ADMIN:
+            if self._register_for:
+                self._admin_changed("カードの登録をやめました")
             self._timer.start(self.ADMIN_TIMEOUT_MS)  # 操作したので放置タイマーを延ばす
             self.adminInfoChanged.emit()
 
@@ -322,6 +345,13 @@ class Controller(QObject):
         if self._state is State.ADMIN and self.notion is not None:
             self.notion.request()
             self._admin_changed("Notion との同期を始めました")
+
+    @Slot(str)
+    def selectPerson(self, page_id: str) -> None:
+        """カードを登録する人を選ぶ．次にかざしたカードが，その人のものになる．"""
+        name = dict(self.members.without_card()).get(page_id) if self.notion is not None else None
+        if self._state is State.ADMIN and name:
+            self._admin_changed(f"{name} さんの学生証をかざしてください", page_id)
 
     @Slot(str)
     def playSound(self, name: str) -> None:
@@ -351,9 +381,25 @@ class Controller(QObject):
         admin = "．管理者のカードです" if self._is_admin(student_id) else ""
         self._admin_changed(f"{student_id}{name}: {CHECK_LABELS[result]}{admin}")
 
-    def _admin_changed(self, text: str) -> None:
+    def _register_card(self, student_id: str) -> None:
+        """選んである人に，かざしたカードを登録する．"""
+        owner = self.members.find(student_id)
+        if owner is not None:
+            self._admin_changed(f"{owner.name} さんで登録済みのカードです", self._register_for)
+            return
+        name = dict(self.members.without_card()).get(self._register_for)
+        if name is None:  # 選んだ後に，Notion から消えた
+            self._admin_changed("選んだ人がメンバー表にいません")
+            return
+        self.members.register(student_id, self._register_for)
+        self._admin_changed(f"{name} さんのカードを登録しました")
+
+    def _admin_changed(self, text: str, register_for: str = "") -> None:
+        """結果を表示する．カードの登録を続けるときだけ register_for を渡す．"""
         logger.info("管理: %s", text)
+        self._register_for = register_for
         self.lanesChanged.emit()
+        self.adminInfoChanged.emit()
         self._go(State.ADMIN, text, self.ADMIN_TIMEOUT_MS)  # 操作したら放置タイマーを延ばす
 
     # ---- 払い出し ----

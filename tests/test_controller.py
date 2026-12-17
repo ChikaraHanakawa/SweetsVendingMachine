@@ -12,6 +12,7 @@ from vending.controller import Controller
 from vending.dispenser import MockDispenser
 from vending.inventory import Inventory
 from vending.members import CsvMemberRepository
+from vending.notion_sync import NotionMemberRepository, Person
 from vending.usage import CsvUsageStore
 
 MEMBER = "1234567"
@@ -241,9 +242,51 @@ class FakeNotionSync:
         self.requests += 1
 
 
-def test_admin_sync_notion(app, tmp_path: Path) -> None:
+def make_notion_admin(tmp_path: Path) -> Controller:
+    """Notion に山田（カード登録済み）と新人（未登録）がいる状態．"""
     c = make_admin(tmp_path)
     c.notion = FakeNotionSync()
+    c.members = NotionMemberRepository(tmp_path / "cache.csv", tmp_path / "cards.csv")
+    c.members.replace({"p-1": Person("山田太郎", False), "p-2": Person("新人", False)})
+    c.members.register(MEMBER, "p-1")
+    return c
+
+
+def test_register_card(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
+    c.selectPerson("p-2")  # 管理画面でなければ何もしない
+    assert c.property("registerFor") == ""
+    c.onCardRead(ADMIN)
+    assert c.property("withoutCard") == [{"id": "p-2", "name": "新人"}]
+    c.selectPerson("p-2")
+    assert c.property("registerFor") == "p-2"
+    c.onReadError("read_failed")   # 読み取りに失敗しても，続けてかざせる
+    c.onCardRead(MEMBER)           # ほかの人のカードは登録できない
+    assert c.members.find(MEMBER).name == "山田太郎"
+    assert c.property("registerFor") == "p-2"
+    c.onCardRead("26S0001")
+    assert c.members.find("26S0001").name == "新人"
+    assert c.property("withoutCard") == []
+    c.onCardRead("26S0002")        # 登録は 1 枚で終わり，次は判定だけに戻る
+    assert c.members.find("26S0002") is None
+
+
+def test_register_is_cancelled(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
+    c.onCardRead(ADMIN)
+    c.selectPerson("p-2")
+    c.refreshAdmin()  # 別のタブを押した
+    c.onCardRead("26S0001")
+    assert c.members.find("26S0001") is None
+    c.selectPerson("p-2")
+    c.closeAdmin()
+    c.onCardRead(ADMIN)
+    c.onCardRead("26S0001")
+    assert c.members.find("26S0001") is None
+
+
+def test_admin_sync_notion(app, tmp_path: Path) -> None:
+    c = make_notion_admin(tmp_path)
     c.syncNotion()                # 管理画面でなければ何もしない
     assert c.notion.requests == 0
     c.onCardRead(ADMIN)

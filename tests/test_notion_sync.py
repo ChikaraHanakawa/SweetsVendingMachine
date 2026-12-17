@@ -1,5 +1,5 @@
 """Notion 連携のテスト．Notion の代わりに，メモリ上の偽物を使う．"""
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,6 +7,7 @@ from vending.members import Member
 from vending.notion_sync import NotionMemberRepository, NotionSync, NotionUsageStore
 
 NOW = datetime(2026, 12, 16, 15, 0)
+YAMADA = "p-1234567"  # 偽物の Notion での，山田太郎の行の ID
 
 
 class FakeNotion:
@@ -14,6 +15,7 @@ class FakeNotion:
 
     def __init__(self) -> None:
         self.members: list[tuple[str, str]] = [("1234567", "山田太郎")]
+        self.has_id_column = True  # 以前の表にあった「学籍番号」の列
         self.admins: set[str] | None = None  # None: 「管理者」の列が無い表
         self.usage: list[dict] = []
         self.offline = False
@@ -34,21 +36,22 @@ class FakeNotion:
                 "has_more": more,
                 "next_cursor": str(i + 1) if more else None,
             }
-        by_id, by_day = kwargs["filter"]["and"]
+        by_name, by_day = kwargs["filter"]["and"]
         hits = [
             p for p in self.usage
-            if p["学籍番号"]["title"][0]["text"]["content"] == by_id["title"]["equals"]
+            if p["氏名"]["title"][0]["text"]["content"] == by_name["title"]["equals"]
             and p["利用日"]["date"]["start"] == by_day["date"]["equals"]
         ]
-        return {"results": hits}
+        return {"results": [{"properties": p} for p in hits]}
 
     def _member(self, student_id: str, name: str) -> dict:
         admin = {} if self.admins is None else {
             "管理者": {"type": "checkbox", "checkbox": student_id in self.admins}
         }
-        return {"properties": {
+        old_id = {"学籍番号": {"type": "rich_text", "rich_text": [{"plain_text": student_id}]}}
+        return {"id": f"p-{student_id}", "properties": {
             **admin,
-            "学籍番号": {"type": "rich_text", "rich_text": [{"plain_text": student_id}]},
+            **(old_id if self.has_id_column else {}),
             "氏名": {"type": "title", "title": [{"plain_text": name}]},
         }}
 
@@ -61,8 +64,7 @@ class FakeNotion:
 
 
 def make(tmp_path: Path, notion: FakeNotion) -> NotionSync:
-    (tmp_path / "member.csv").write_text("7654321,鈴木花子\n", encoding="utf-8")
-    members = NotionMemberRepository(tmp_path / "cache.csv", tmp_path / "member.csv")
+    members = NotionMemberRepository(tmp_path / "cache.csv", tmp_path / "cards.csv")
     usage = NotionUsageStore(tmp_path / "usage.csv", 0, tmp_path / "pending.csv")
     return NotionSync(notion, "M", "U", members, usage, interval_min=5)
 
@@ -70,11 +72,12 @@ def make(tmp_path: Path, notion: FakeNotion) -> NotionSync:
 def test_members_are_replaced_and_cached(tmp_path: Path) -> None:
     notion = FakeNotion()
     notion.members.append(("25S0001", "佐藤次郎"))
+    (tmp_path / "cache.csv").write_text("7654321,鈴木花子,\n", encoding="utf-8")  # 以前の形式
     sync = make(tmp_path, notion)
-    assert sync.members.find("7654321") is not None  # 最初は member.csv
+    assert sync.members.count() == 0
     sync.sync()
     assert sync.members.count() == 2
-    assert sync.members.find("7654321") is None
+    assert "1234567" not in (tmp_path / "cache.csv").read_text(encoding="utf-8").replace(YAMADA, "")
     # 再起動してオフラインでも，前回の内容で照合できる
     notion.offline = True
     again = make(tmp_path, notion)
@@ -87,7 +90,7 @@ def test_empty_notion_keeps_members(tmp_path: Path) -> None:
     notion = FakeNotion()
     sync = make(tmp_path, notion)
     sync.sync()
-    notion.members = [("", "番号なし")]
+    notion.members = [("7654321", "")]
     sync.sync()
     assert sync.members.find("1234567") is not None
 
@@ -101,6 +104,8 @@ def test_usage_is_sent_once(tmp_path: Path) -> None:
     assert len(notion.usage) == 1
     assert notion.usage[0]["利用日"] == {"date": {"start": "2026-12-16"}}
     assert notion.usage[0]["レーン"] == {"number": 2}
+    assert notion.usage[0]["氏名"]["title"][0]["text"]["content"] == "山田太郎"
+    assert "1234567" not in str(notion.usage)  # 学籍番号は Notion に送らない
     assert sync.usage.pending() == []
 
 
@@ -151,3 +156,57 @@ def test_admin_checkbox(tmp_path: Path) -> None:
     notion.admins = set()
     again.sync()
     assert not again.members.find("25S0001").is_admin
+
+
+def test_cards_survive_removing_id_column(tmp_path: Path) -> None:
+    notion = FakeNotion()
+    make(tmp_path, notion).sync()  # 列が残っている間に，番号を引き継ぐ
+    notion.has_id_column = False
+    notion.members.append(("new", "新人"))
+    again = make(tmp_path, notion)
+    again.sync()
+    assert again.members.find("1234567") == Member("1234567", "山田太郎")
+    assert again.members.without_card() == [("p-new", "新人")]
+    again.members.register("26S0001", "p-new")
+    assert make(tmp_path, notion).members.find("26S0001").name == "新人"  # 再起動しても残る
+
+
+def test_import_does_not_overwrite_registered_card(tmp_path: Path) -> None:
+    notion = FakeNotion()
+    sync = make(tmp_path, notion)
+    sync.members.register("25S9999", YAMADA)
+    sync.sync()
+    assert sync.members.find("25S9999").name == "山田太郎"
+    assert sync.members.find("1234567") is None
+
+
+def test_deleted_member_can_register_again(tmp_path: Path) -> None:
+    """間違えて登録したら，Notion の行を消して作り直すと，同じカードを登録し直せる．"""
+    notion = FakeNotion()
+    sync = make(tmp_path, notion)
+    sync.sync()
+    notion.has_id_column = False
+    notion.members = [("again", "山田太郎")]
+    sync.sync()
+    assert sync.members.find("1234567") is None
+    sync.members.register("1234567", "p-again")
+    assert sync.members.find("1234567").name == "山田太郎"
+
+
+def test_same_name_on_same_day(tmp_path: Path) -> None:
+    notion = FakeNotion()
+    notion.members.append(("25S0001", "山田太郎"))
+    sync = make(tmp_path, notion)
+    sync.usage.record("1234567", 1, NOW)
+    sync.usage.record("25S0001", 1, NOW + timedelta(minutes=5))
+    sync.sync()
+    assert len(notion.usage) == 2
+
+
+def test_unknown_member_id_is_not_sent(tmp_path: Path) -> None:
+    notion = FakeNotion()
+    sync = make(tmp_path, notion)
+    sync.usage.record("25S0001", 1, NOW)  # 受け取った後，送る前にメンバー表から消えた
+    sync.sync()
+    assert "25S0001" not in str(notion.usage)
+    assert sync.usage.pending() == []

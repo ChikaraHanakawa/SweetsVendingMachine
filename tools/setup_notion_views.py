@@ -12,7 +12,7 @@ from notion_client import Client
 from notion_client.helpers import collect_paginated_api
 
 from vending.config import PROJECT_ROOT
-from vending.notion_sync import USAGE_DAY, USAGE_ID, USAGE_LANE, USAGE_TIME
+from vending.notion_sync import USAGE_DAY, USAGE_LANE, USAGE_NAME, USAGE_TIME
 
 NOTION_VERSION = "2026-03-11"  # ビューの API が使える版
 
@@ -21,7 +21,7 @@ def make_views(ids: dict[str, str]) -> list[dict]:
     """作るビュー．ids は列名 → 列の ID．先頭に 1 つずつ足すので，並べたい順の逆に書く．"""
     def columns(*names: str) -> list[dict]:
         return [{"property_id": ids[name], "visible": name in names}
-                for name in (USAGE_ID, USAGE_TIME, USAGE_LANE, USAGE_DAY)]
+                for name in (USAGE_NAME, USAGE_TIME, USAGE_LANE, USAGE_DAY)]
 
     def grouped(name: str, unit: str) -> dict:
         return {
@@ -30,7 +30,7 @@ def make_views(ids: dict[str, str]) -> list[dict]:
             "sorts": [{"property": USAGE_TIME, "direction": "descending"}],
             "configuration": {
                 "type": "table",
-                "properties": columns(USAGE_ID, USAGE_TIME, USAGE_LANE),
+                "properties": columns(USAGE_NAME, USAGE_TIME, USAGE_LANE),
                 "group_by": {
                     "type": "date",
                     "property_id": ids[USAGE_DAY],
@@ -50,7 +50,7 @@ def make_views(ids: dict[str, str]) -> list[dict]:
                 "type": "calendar",
                 "date_property_id": ids[USAGE_DAY],
                 "view_range": "month",
-                "properties": columns(USAGE_ID),
+                "properties": columns(USAGE_NAME),
             },
         },
         grouped("月ごと", "month"),

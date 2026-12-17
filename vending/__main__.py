@@ -68,7 +68,7 @@ def make_notion_sync(config: Config) -> NotionSync:
         Client(auth=env["NOTION_TOKEN"], timeout_ms=15_000),
         env["NOTION_MEMBERS_ID"],
         env["NOTION_USAGE_ID"],
-        NotionMemberRepository(database / "member_cache.csv", config.paths.member_csv),
+        NotionMemberRepository(database / "member_cache.csv", database / "cards.csv"),
         NotionUsageStore(
             config.paths.usage_csv, config.app.day_boundary_hour, database / "usage_pending.csv"
         ),

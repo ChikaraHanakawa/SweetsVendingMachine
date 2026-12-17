@@ -228,6 +228,45 @@ Window {
             }
         }
 
+        // 管理画面（カードの登録）
+        Text {
+            visible: st === "ADMIN" && adminTab === "card" && controller.withoutCard.length === 0
+            anchors.centerIn: parent
+            horizontalAlignment: Text.AlignHCenter
+            text: "カードが未登録の人はいません\n新しい人は，Notion に氏名を書いてから\n「今すぐ同期」を押す"
+            color: "#B0BEC5"
+            font.pixelSize: 24
+        }
+        Flickable {
+            visible: st === "ADMIN" && adminTab === "card"
+            anchors.left: parent.left
+            anchors.right: syncButton.left
+            anchors.rightMargin: 16
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            contentHeight: people.height
+            clip: true
+
+            Grid {
+                id: people
+                columns: 3
+                spacing: 12
+
+                Repeater {
+                    model: controller.withoutCard
+
+                    Button {
+                        width: 250; height: 60
+                        text: modelData.name
+                        font.pixelSize: 24
+                        highlighted: controller.registerFor === modelData.id
+                        font.bold: highlighted
+                        onClicked: controller.selectPerson(modelData.id)
+                    }
+                }
+            }
+        }
+
         // 管理画面（状態）
         Column {
             visible: st === "ADMIN" && adminTab === "info"
@@ -257,7 +296,8 @@ Window {
         }
 
         Button {
-            visible: st === "ADMIN" && adminTab === "info" && controller.notionEnabled
+            id: syncButton
+            visible: st === "ADMIN" && (adminTab === "info" || adminTab === "card") && controller.notionEnabled
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             width: 140; height: 68
@@ -352,13 +392,14 @@ Window {
             Repeater {
                 model: [
                     { key: "stock", label: "在庫" },
+                    ...(controller.notionEnabled ? [{ key: "card", label: "カード" }] : []),
                     { key: "sound", label: "音声" },
                     { key: "info", label: "状態" },
                     { key: "log", label: "ログ" }
                 ]
 
                 Button {
-                    width: 120; height: 68
+                    width: 100; height: 68
                     text: modelData.label
                     font.pixelSize: 24
                     highlighted: adminTab === modelData.key

@@ -9,6 +9,7 @@ import csv
 import logging
 import os
 import threading
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -16,14 +17,15 @@ from notion_client import Client
 from notion_client.helpers import collect_paginated_api
 from PySide6.QtCore import QObject, Signal
 
-from vending.members import ADMIN_MARK, CsvMemberRepository, Member
+from vending.members import ADMIN_MARK, Member
 from vending.usage import CsvUsageStore, business_date
 
 logger = logging.getLogger(__name__)
 
 # Notion の表の列名（tools/setup_notion.py が作る表と同じ）
-MEMBER_NAME, MEMBER_ID, MEMBER_ADMIN = "氏名", "学籍番号", "管理者"
-USAGE_ID, USAGE_DAY, USAGE_TIME, USAGE_LANE = "学籍番号", "利用日", "時刻", "レーン"
+MEMBER_NAME, MEMBER_ADMIN = "氏名", "管理者"
+USAGE_NAME, USAGE_DAY, USAGE_TIME, USAGE_LANE = "氏名", "利用日", "時刻", "レーン"
+OLD_MEMBER_ID = "学籍番号"  # 以前の表にあった列．残っていれば手元に引き継ぐ（列は消してよい）
 
 
 def plain_text(prop: dict) -> str:
@@ -42,21 +44,76 @@ def write_rows(path: Path, rows: list[list[str]]) -> None:
     os.replace(tmp, path)
 
 
-class NotionMemberRepository(CsvMemberRepository):
-    """前回 Notion から取り込んだ内容（cache）で始め，同期のたびに入れ替える．
+def read_rows(path: Path) -> list[list[str]]:
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8", newline="") as f:
+        return list(csv.reader(f))
 
-    一度も取り込んでいなければ member.csv を使う．
+
+@dataclass(frozen=True)
+class Person:
+    """Notion のメンバー表の 1 行．学籍番号は Notion に置かないので，ここには無い．"""
+
+    name: str
+    is_admin: bool
+
+
+class NotionMemberRepository:
+    """Notion のメンバーと，手元の「学籍番号 → Notion の行」の対応（cards）を組み合わせて照合する．
+
+    メンバーは前回取り込んだ内容（cache）で始め，同期のたびに入れ替える．
     """
 
-    def __init__(self, cache: Path, member_csv: Path) -> None:
-        super().__init__(cache if cache.exists() else member_csv)
+    def __init__(self, cache: Path, cards: Path) -> None:
         self._cache = cache
+        self._cards_path = cards
+        self._lock = threading.Lock()  # 登録（画面側）と引き継ぎ（別スレッド）が同時に触るため
+        # 行の ID には必ず "-" が入る（学籍番号で保存していた以前の形式の行は読み飛ばす）
+        self._people = {
+            row[0]: Person(row[1], row[2] == ADMIN_MARK)
+            for row in read_rows(cache) if len(row) == 3 and "-" in row[0]
+        }
+        self._cards = {row[0]: row[1] for row in read_rows(cards) if len(row) == 2}
 
-    def replace(self, members: dict[str, Member]) -> None:
+    def find(self, student_id: str) -> Member | None:
+        person = self._people.get(self._cards.get(student_id, ""))
+        return Member(student_id, person.name, person.is_admin) if person else None
+
+    def count(self) -> int:
+        return len(self._people)
+
+    def without_card(self) -> list[tuple[str, str]]:
+        """カードが未登録の人（行の ID，氏名）．"""
+        registered = set(self._cards.values())
+        return [(page_id, p.name) for page_id, p in self._people.items() if page_id not in registered]
+
+    def register(self, student_id: str, page_id: str) -> None:
+        """学生証を，Notion のメンバーに結び付ける．"""
+        with self._lock:
+            self._save_cards({**self._cards, student_id: page_id})
+
+    def replace(self, people: dict[str, Person]) -> None:
         write_rows(self._cache, [
-            [m.student_id, m.name, ADMIN_MARK if m.is_admin else ""] for m in members.values()
+            [page_id, p.name, ADMIN_MARK if p.is_admin else ""] for page_id, p in people.items()
         ])
-        self._members = members
+        self._people = people
+
+    def import_cards(self, cards: dict[str, str]) -> None:
+        """Notion の「学籍番号」列に残っている番号を，手元に引き継ぐ（登録済みのものは変えない）．"""
+        with self._lock:
+            registered = set(self._cards.values())
+            new = {
+                student_id: page_id for student_id, page_id in cards.items()
+                if self.find(student_id) is None and page_id not in registered
+            }
+            if new:
+                self._save_cards({**self._cards, **new})
+                logger.info("学籍番号を %d 人分，Notion から手元に引き継ぎました", len(new))
+
+    def _save_cards(self, cards: dict[str, str]) -> None:
+        write_rows(self._cards_path, [list(row) for row in cards.items()])
+        self._cards = cards
 
 
 class NotionUsageStore(CsvUsageStore):
@@ -87,10 +144,7 @@ class NotionUsageStore(CsvUsageStore):
             write_rows(self._pending, [r for r in self._read() if r != row])
 
     def _read(self) -> list[list[str]]:
-        if not self._pending.exists():
-            return []
-        with open(self._pending, encoding="utf-8", newline="") as f:
-            return [row for row in csv.reader(f) if len(row) == 4]
+        return [row for row in read_rows(self._pending) if len(row) == 4]
 
 
 class NotionSync(QObject):
@@ -150,31 +204,40 @@ class NotionSync(QObject):
 
     def _pull_members(self) -> None:
         pages = collect_paginated_api(self.client.data_sources.query, data_source_id=self.members_id)
-        members: dict[str, Member] = {}
+        people: dict[str, Person] = {}
+        old_ids: dict[str, str] = {}
         for page in pages:
-            student_id = plain_text(page["properties"][MEMBER_ID])
-            name = plain_text(page["properties"][MEMBER_NAME])
-            if not (student_id.isascii() and student_id.isalnum() and name):
-                logger.warning("Notion のメンバーの行を飛ばしました: %r %r", student_id, name)
+            props = page["properties"]
+            name = plain_text(props[MEMBER_NAME])
+            if not name:
+                logger.warning("Notion のメンバーの，氏名が空の行を飛ばしました")
                 continue
             # 「管理者」の列が無い表では，全員を管理者でないものとして扱う
-            is_admin = page["properties"].get(MEMBER_ADMIN, {}).get("checkbox") is True
-            members[student_id] = Member(student_id, name, is_admin)
-        if not members:
+            people[page["id"]] = Person(name, props.get(MEMBER_ADMIN, {}).get("checkbox") is True)
+            student_id = plain_text(props[OLD_MEMBER_ID]) if OLD_MEMBER_ID in props else ""
+            if student_id.isascii() and student_id.isalnum():
+                old_ids[student_id] = page["id"]
+        if not people:
             # 表を空にした・列を間違えたときに，全員が使えなくなるのを防ぐ
             raise ValueError("Notion のメンバーが 0 人です．前回の内容を使い続けます")
-        self.members.replace(members)
-        admins = sum(m.is_admin for m in members.values())
-        logger.info("Notion からメンバーを %d 人取り込みました（管理者 %d 人）", len(members), admins)
+        self.members.replace(people)
+        self.members.import_cards(old_ids)
+        admins = sum(p.is_admin for p in people.values())
+        logger.info(
+            "Notion からメンバーを %d 人取り込みました（管理者 %d 人，カード未登録 %d 人）",
+            len(people), admins, len(self.members.without_card()),
+        )
 
     def _push_usage(self) -> None:
         for row in self.usage.pending():
             day, timestamp, student_id, lane = row
-            if not self._already_sent(day, student_id):
+            member = self.members.find(student_id)
+            name = member.name if member else "不明"  # 学籍番号は Notion に送らない
+            if not self._already_sent(day, timestamp, name):
                 self.client.pages.create(
                     parent={"type": "data_source_id", "data_source_id": self.usage_id},
                     properties={
-                        USAGE_ID: {"title": [{"text": {"content": student_id}}]},
+                        USAGE_NAME: {"title": [{"text": {"content": name}}]},
                         USAGE_DAY: {"date": {"start": day}},
                         USAGE_TIME: {"date": {"start": timestamp}},
                         USAGE_LANE: {"number": int(lane)},
@@ -183,14 +246,20 @@ class NotionSync(QObject):
                 logger.info("Notion に記録しました: %s (利用日 %s)", student_id, day)
             self.usage.mark_sent(row)
 
-    def _already_sent(self, day: str, student_id: str) -> bool:
-        """送信後に返事だけ届かなかった場合の二重登録を防ぐ（一人一日一件なので，日と番号で分かる）．"""
+    def _already_sent(self, day: str, timestamp: str, name: str) -> bool:
+        """送信後に返事だけ届かなかった場合の二重登録を防ぐ．
+
+        同じ日に同姓同名の人が使うこともあるので，時刻まで比べる（Notion 側の丸めを見込んで 1 分未満の差）．
+        """
         found = self.client.data_sources.query(
             self.usage_id,
             filter={"and": [
-                {"property": USAGE_ID, "title": {"equals": student_id}},
+                {"property": USAGE_NAME, "title": {"equals": name}},
                 {"property": USAGE_DAY, "date": {"equals": day}},
             ]},
-            page_size=1,
         )
-        return bool(found["results"])
+        sent_at = datetime.fromisoformat(timestamp)
+        times = [page["properties"][USAGE_TIME]["date"] for page in found["results"]]
+        return any(
+            t and abs((datetime.fromisoformat(t["start"]) - sent_at).total_seconds()) < 60 for t in times
+        )
